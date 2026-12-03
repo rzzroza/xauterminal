@@ -1,7 +1,7 @@
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
-import { InsertUser, users } from "../drizzle/schema";
+import { backtestRuns, InsertBacktestRun, InsertUser, terminalStates, users } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 // The managed database closes a connection after about 340 seconds without
@@ -133,4 +133,66 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-// TODO: add feature queries here as your schema grows.
+/* ------------------------------------------------------------------ *
+ * Trade Vault queries
+ * ------------------------------------------------------------------ */
+
+export async function getTerminalState(clientId: string) {
+  const db = await getDb();
+  if (!db) return null;
+  const rows = await db
+    .select()
+    .from(terminalStates)
+    .where(eq(terminalStates.clientId, clientId))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+export async function saveTerminalState(clientId: string, state: string) {
+  const db = await getDb();
+  if (!db) return false;
+  await db
+    .insert(terminalStates)
+    .values({ clientId, state })
+    .onDuplicateKeyUpdate({ set: { state } });
+  return true;
+}
+
+export async function saveBacktestRun(run: InsertBacktestRun) {
+  const db = await getDb();
+  if (!db) return null;
+  const result = await db.insert(backtestRuns).values(run);
+  return Number(result[0]?.insertId ?? 0);
+}
+
+export async function listBacktestRuns(clientId: string, limit = 12) {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select({
+      id: backtestRuns.id,
+      strategy: backtestRuns.strategy,
+      strategyLabel: backtestRuns.strategyLabel,
+      timeframe: backtestRuns.timeframe,
+      bars: backtestRuns.bars,
+      params: backtestRuns.params,
+      metrics: backtestRuns.metrics,
+      equity: backtestRuns.equity,
+      netProfit: backtestRuns.netProfit,
+      winRate: backtestRuns.winRate,
+      createdAt: backtestRuns.createdAt,
+    })
+    .from(backtestRuns)
+    .where(eq(backtestRuns.clientId, clientId))
+    .orderBy(desc(backtestRuns.createdAt))
+    .limit(limit);
+}
+
+export async function deleteBacktestRun(clientId: string, id: number) {
+  const db = await getDb();
+  if (!db) return false;
+  await db
+    .delete(backtestRuns)
+    .where(and(eq(backtestRuns.clientId, clientId), eq(backtestRuns.id, id)));
+  return true;
+}

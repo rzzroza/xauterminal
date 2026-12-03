@@ -1,0 +1,6 @@
+{
+  "routes": [
+    { "path": "/live", "title": "Live Trading" },
+    { "path": "/backtest", "title": "Realtime Backtest" }
+  ]
+}
