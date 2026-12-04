@@ -10,6 +10,8 @@ Dokumen ini menjelaskan apa yang harus disiapkan, di mana konfigurasi diletakkan
 
 > **Status penting:** kode aplikasi dan kontrak bridge sudah tersedia, tetapi sandbox ini tidak memiliki terminal MT5, login broker, nama server broker, atau nama simbol broker Anda. Real trading baru aktif setelah bridge berjalan dan berhasil membaca akun broker. Jangan mengirim password, investor password, API token, atau data rekening ke chat.
 
+> **Mode deployment saat ini:** karena belum ada execution host/bridge, `/live` berjalan sebagai **official terminal handoff**. Halaman tersebut hanya menampilkan chart publik sebagai referensi dan link resmi Valetax MT4/MT5 Web. Polling akun/posisi, auto-trade, dan order dari website dinonaktifkan fail-closed; aplikasi tidak mengklaim koneksi broker. `/backtest` dan `/direct` tetap merupakan modul terpisah.
+
 ## Metode login provider
 
 Panel **Broker & metode login** di `/live` menampilkan capability yang benar-benar tersedia dari konfigurasi server. **Valetax MT5** dan broker MT5 lain menggunakan bridge server-side yang terhubung ke terminal MT5. Karena itu password broker tidak dimasukkan ke browser XAU//TERM dan tidak disimpan di localStorage. Login dilakukan pada terminal MT5 di mesin bridge, lalu server membaca status, simbol, akun, posisi, quote, dan order melalui kontrak `mt5-bridge/bridge_contract.md`.

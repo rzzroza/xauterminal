@@ -189,6 +189,15 @@ var ENV = {
   get mt5BridgeToken() {
     return process.env.MT5_BRIDGE_TOKEN ?? "";
   },
+  get cTraderClientId() {
+    return process.env.CTRADER_CLIENT_ID ?? "";
+  },
+  get cTraderClientSecret() {
+    return process.env.CTRADER_CLIENT_SECRET ?? "";
+  },
+  get cTraderRedirectUri() {
+    return process.env.CTRADER_REDIRECT_URI ?? "";
+  },
   get autoTradeWorkerEnabled() {
     return process.env.AUTO_TRADE_WORKER_ENABLED === "true";
   },
@@ -1351,6 +1360,79 @@ function pivots(candles, k = 2) {
   }
   return { highs, lows };
 }
+function sessionId(timestamp2) {
+  const hour = new Date(timestamp2).getUTCHours();
+  const day = new Date(timestamp2).toISOString().slice(0, 10);
+  if (hour >= 0 && hour < 7) return `${day}:asia`;
+  if (hour >= 7 && hour < 13) return `${day}:london`;
+  if (hour >= 13 && hour < 21) return `${day}:newyork`;
+  return `${day}:off`;
+}
+function higherTimeframeBias(candles, end) {
+  if (end < 8) return "neutral";
+  const duration = Math.max(6e4, candles[Math.min(end, candles.length - 1)].t - candles[Math.max(0, end - 1)].t);
+  const bucketMs = duration <= 5 * 6e4 ? 15 * 6e4 : 60 * 6e4;
+  const closes = /* @__PURE__ */ new Map();
+  for (let i = 0; i < end; i++) closes.set(Math.floor(candles[i].t / bucketMs), candles[i].c);
+  const values = [...closes.values()];
+  if (values.length < 4) return "neutral";
+  const recent = values.slice(-4);
+  const slope = Math.abs(recent[3] - recent[0]) / Math.max(1, Math.abs(recent[0]));
+  const material = slope >= 15e-4;
+  const up = material && recent[3] > recent[2] && recent[2] >= recent[1] && recent[1] >= recent[0];
+  const down = material && recent[3] < recent[2] && recent[2] <= recent[1] && recent[1] <= recent[0];
+  return up ? "bullish" : down ? "bearish" : "neutral";
+}
+function psychologicalLevels(price, step = 50) {
+  const base = Math.floor(price / step) * step;
+  return [base, base + step, base - step];
+}
+function liquidityLevels(candles, i, look) {
+  const from = Math.max(0, i - look);
+  let swingHigh = -Infinity;
+  let swingLow = Infinity;
+  for (let j = from; j < i; j++) {
+    swingHigh = Math.max(swingHigh, candles[j].h);
+    swingLow = Math.min(swingLow, candles[j].l);
+  }
+  const highs = [];
+  const lows = [];
+  for (let j = from; j < i; j++) {
+    if (Math.abs(candles[j].h - swingHigh) <= Math.max(0.08, swingHigh * 15e-5)) highs.push(candles[j].h);
+    if (Math.abs(candles[j].l - swingLow) <= Math.max(0.08, swingLow * 15e-5)) lows.push(candles[j].l);
+  }
+  const session = sessionId(candles[i].t);
+  let sessionHigh = -Infinity;
+  let sessionLow = Infinity;
+  let previousSession = "";
+  for (let j = from; j < i; j++) {
+    if (sessionId(candles[j].t) === session) {
+      sessionHigh = Math.max(sessionHigh, candles[j].h);
+      sessionLow = Math.min(sessionLow, candles[j].l);
+    }
+  }
+  for (let j = i - 1; j >= from; j--) {
+    const candidate = sessionId(candles[j].t);
+    if (candidate !== session) {
+      previousSession = candidate;
+      break;
+    }
+  }
+  let previousSessionHigh = -Infinity;
+  let previousSessionLow = Infinity;
+  if (previousSession) {
+    for (let j = from; j < i; j++) {
+      if (sessionId(candles[j].t) === previousSession) {
+        previousSessionHigh = Math.max(previousSessionHigh, candles[j].h);
+        previousSessionLow = Math.min(previousSessionLow, candles[j].l);
+      }
+    }
+  }
+  const psych = psychologicalLevels(candles[i].c);
+  const bsl = Math.max(swingHigh, ...highs, sessionHigh, previousSessionHigh, ...psych.filter((level) => level > candles[i].c));
+  const ssl = Math.min(swingLow, ...lows, sessionLow, previousSessionLow, ...psych.filter((level) => level < candles[i].c));
+  return { bsl, ssl };
+}
 function buildStrategySignals(candles, cfg) {
   const n = candles.length;
   const signals = new Array(n).fill(null);
@@ -1398,6 +1480,75 @@ function buildStrategySignals(candles, cfg) {
         signals[i] = { side: "buy", stop: c.c - risk, target: c.c + risk * p.rr, reason: `Breakout ${look}b + volume ${(c.v / volAvg[i]).toFixed(1)}x`, ref: c.c };
       } else if (c.c < lowest[i] && volumeOk && closePos < 0.4) {
         signals[i] = { side: "sell", stop: c.c + risk, target: c.c - risk * p.rr, reason: `Breakdown ${look}b + volume ${(c.v / volAvg[i]).toFixed(1)}x`, ref: c.c };
+      }
+    }
+    return signals;
+  }
+  if (cfg.strategy === "liquidity") {
+    const look = Math.max(8, Math.round(p.lookback));
+    const structureLook = Math.max(3, Math.min(8, Math.round(look / 2)));
+    const maxWait = Math.min(12, Math.max(4, Math.round(p.atrMult * 8)));
+    const sweeps = [];
+    for (let i = look; i < n; i++) {
+      const c = candles[i];
+      const atrNow = atrSeries[i];
+      if (!Number.isFinite(atrNow) || atrNow <= 0) continue;
+      const { bsl, ssl } = liquidityLevels(candles, i, look);
+      const range = c.h - c.l;
+      if (range <= 0) continue;
+      const closePos = (c.c - c.l) / range;
+      const rejectionBuffer = atrNow * 0.08;
+      if (Number.isFinite(ssl) && c.l < ssl - rejectionBuffer && c.c > ssl && closePos >= 0.45) {
+        sweeps.push({ side: "buy", index: i, extreme: c.l, level: ssl, bias: higherTimeframeBias(candles, i) });
+      } else if (Number.isFinite(bsl) && c.h > bsl + rejectionBuffer && c.c < bsl && closePos <= 0.55) {
+        sweeps.push({ side: "sell", index: i, extreme: c.h, level: bsl, bias: higherTimeframeBias(candles, i) });
+      }
+      for (let s = sweeps.length - 1; s >= 0; s--) {
+        const sweep = sweeps[s];
+        if (i <= sweep.index || i - sweep.index > maxWait) {
+          if (i - sweep.index > maxWait) sweeps.splice(s, 1);
+          continue;
+        }
+        const bar = candles[i];
+        const priorFrom = Math.max(sweep.index - structureLook, 0);
+        let structure = sweep.side === "buy" ? -Infinity : Infinity;
+        for (let j = priorFrom; j < sweep.index; j++) {
+          structure = sweep.side === "buy" ? Math.max(structure, candles[j].h) : Math.min(structure, candles[j].l);
+        }
+        if (sweep.mssIndex && i > sweep.mssIndex) {
+          const entry2 = sweep.entry;
+          const touched = sweep.side === "buy" ? bar.l <= sweep.zoneHi && bar.h >= sweep.zoneLo && bar.c >= entry2 : bar.h >= sweep.zoneLo && bar.l <= sweep.zoneHi && bar.c <= entry2;
+          if (touched) {
+            signals[i] = { side: sweep.side, stop: sweep.stop, target: sweep.target, reason: `${sweep.side === "buy" ? "SSL" : "BSL"} sweep \u2192 ${sweep.side === "buy" ? "bullish" : "bearish"} MSS + displacement \u2192 ${sweep.hasFvg ? "FVG" : "order block"} retrace`, ref: entry2 };
+            sweeps.splice(s, 1);
+          }
+          continue;
+        }
+        const body = Math.abs(bar.c - bar.o);
+        const displacement = body >= atrNow * 0.5 && (sweep.side === "buy" ? bar.c > bar.o : bar.c < bar.o);
+        const mss = sweep.side === "buy" ? bar.c > structure : bar.c < structure;
+        const biasAllows = sweep.bias === "neutral" || (sweep.side === "buy" ? sweep.bias === "bullish" : sweep.bias === "bearish");
+        if (!mss || !displacement || !biasAllows) continue;
+        const fvgLo = sweep.side === "buy" && i >= 2 ? candles[i - 2].h : sweep.side === "sell" && i >= 2 ? candles[i].h : NaN;
+        const fvgHi = sweep.side === "buy" && i >= 2 ? candles[i].l : sweep.side === "sell" && i >= 2 ? candles[i - 2].l : NaN;
+        const hasFvg = Number.isFinite(fvgLo) && Number.isFinite(fvgHi) && fvgHi > fvgLo;
+        const zoneLo = hasFvg ? Math.min(fvgLo, fvgHi) : Math.min(bar.o, bar.c);
+        const zoneHi = hasFvg ? Math.max(fvgLo, fvgHi) : Math.max(bar.o, bar.c);
+        if (!Number.isFinite(zoneLo) || !Number.isFinite(zoneHi) || zoneHi <= zoneLo) continue;
+        const entry = (zoneLo + zoneHi) / 2;
+        const stop = sweep.side === "buy" ? sweep.extreme - atrNow * 0.25 : sweep.extreme + atrNow * 0.25;
+        const risk = Math.abs(entry - stop);
+        if (risk <= 0 || !Number.isFinite(risk)) continue;
+        const { bsl: bsl2, ssl: ssl2 } = liquidityLevels(candles, sweep.index, look * 2);
+        const liquidityTarget = sweep.side === "buy" ? bsl2 : ssl2;
+        const target = sweep.side === "buy" && liquidityTarget > entry + risk ? liquidityTarget : sweep.side === "sell" && liquidityTarget < entry - risk ? liquidityTarget : sweep.side === "buy" ? entry + risk * p.rr : entry - risk * p.rr;
+        sweep.mssIndex = i;
+        sweep.zoneLo = zoneLo;
+        sweep.zoneHi = zoneHi;
+        sweep.entry = entry;
+        sweep.stop = stop;
+        sweep.target = target;
+        sweep.hasFvg = hasFvg;
       }
     }
     return signals;
@@ -1860,10 +2011,16 @@ async function getDirectInstruments(environment) {
   const base = BASE_URL[environment];
   const results = [];
   for (const symbol of SUPPORTED_DIRECT_SYMBOLS) {
-    const [info, ticker] = await Promise.all([
-      send(base, "GET", "/v5/market/instruments-info", { category: "linear", symbol }),
-      send(base, "GET", "/v5/market/tickers", { category: "linear", symbol })
-    ]);
+    let info;
+    let ticker;
+    try {
+      [info, ticker] = await Promise.all([
+        send(base, "GET", "/v5/market/instruments-info", { category: "linear", symbol }),
+        send(base, "GET", "/v5/market/tickers", { category: "linear", symbol })
+      ]);
+    } catch {
+      continue;
+    }
     const list = z3.object({ list: z3.array(instrumentSchema) }).safeParse(info);
     const tickers = z3.object({
       list: z3.array(
@@ -2632,6 +2789,9 @@ async function tickOne(config) {
       takeProfit: signal.target,
       orderLinkId
     });
+    patch.lastProcessedBar = barTime;
+    patch.orderCount = config.orderCount + 1;
+    patch.lastOrderAt = Date.now();
     await logDirectOrder({
       userId: config.userId,
       configId: config.id,
@@ -2645,9 +2805,6 @@ async function tickOne(config) {
       status: "submitted",
       message: "auto-trade"
     });
-    patch.lastProcessedBar = barTime;
-    patch.orderCount = config.orderCount + 1;
-    patch.lastOrderAt = Date.now();
     patch.lastReason = `order ${signal.side} ${qty} dikirim`;
     return patch;
   } catch (error) {
@@ -2690,10 +2847,60 @@ async function tickAutoTrade(options) {
   return { processed: results.length, results };
 }
 
+// server/providers.ts
+function listTradingProviders() {
+  const mt5Ready = Boolean(ENV.mt5BridgeUrl && ENV.mt5BridgeToken);
+  const cTraderOAuthReady = Boolean(
+    ENV.cTraderClientId && ENV.cTraderClientSecret && ENV.cTraderRedirectUri
+  );
+  return [
+    {
+      id: "valetax-mt5",
+      label: "Valetax MT5",
+      platform: "MT5",
+      status: mt5Ready ? "available" : "needs_bridge",
+      canConnect: mt5Ready,
+      canTrade: mt5Ready,
+      officialWebUrl: "https://valetax.com/trading-platforms/meta-trader-5-web-platform/",
+      detail: mt5Ready ? "Terhubung melalui MT5 bridge server-side; akun Demo/Live harus terisolasi." : "Konfigurasikan MT5 bridge dengan terminal Valetax yang sudah login."
+    },
+    {
+      id: "mt5-generic",
+      label: "Broker MT5 lain",
+      platform: "MT5",
+      status: mt5Ready ? "available" : "needs_bridge",
+      canConnect: mt5Ready,
+      canTrade: mt5Ready,
+      officialWebUrl: null,
+      detail: mt5Ready ? "Symbol dan server dibaca dari broker bridge; suffix XAU broker tidak diasumsikan." : "Membutuhkan bridge MT5 server-side dan konfigurasi account/server broker."
+    },
+    {
+      id: "mt4-generic",
+      label: "Broker MT4",
+      platform: "MT4",
+      status: "not_implemented",
+      canConnect: false,
+      canTrade: false,
+      officialWebUrl: "https://valetax.com/trading-platforms/",
+      detail: "Memerlukan bridge/EA MT4 terpisah; tidak boleh memakai adapter MT5 secara paksa."
+    },
+    {
+      id: "ctrader",
+      label: "cTrader OAuth",
+      platform: "cTrader",
+      status: cTraderOAuthReady ? "needs_oauth" : "needs_oauth",
+      canConnect: false,
+      canTrade: false,
+      officialWebUrl: "https://help.ctrader.com/open-api/account-authentication/",
+      detail: "cTrader membutuhkan aplikasi Open API, redirect URI, OAuth state/PKCE, token refresh, dan adapter order yang belum terpasang."
+    }
+  ];
+}
+
 // server/routers.ts
 var timeframeSchema = z4.enum(["1m", "5m", "15m", "1h"]);
 var clientIdSchema = z4.string().regex(/^cli_[a-z0-9_]{8,60}$/, "clientId tidak valid");
-var strategySchema = z4.enum(["orderflow", "imbalance", "snr", "emacross", "breakout"]);
+var strategySchema = z4.enum(["orderflow", "liquidity", "imbalance", "snr", "emacross", "breakout"]);
 var orderSideSchema = z4.enum(["buy", "sell"]);
 var strategyParamsSchema = z4.object({
   riskPct: z4.number().finite().min(0.1).max(100),
@@ -2785,6 +2992,7 @@ var appRouter = router({
     })
   }),
   trading: router({
+    providers: publicProcedure.query(() => listTradingProviders()),
     status: protectedProcedure.input(z4.object({ mode: mt5ModeSchema })).query(async ({ input }) => {
       try {
         return await getMt5Status(input.mode);
@@ -2989,8 +3197,8 @@ var appRouter = router({
     })
   }),
   terminal: router({
-    load: publicProcedure.input(z4.object({ clientId: clientIdSchema })).query(async ({ input }) => {
-      const row = await getTerminalState(input.clientId);
+    load: protectedProcedure.input(z4.object({ clientId: clientIdSchema }).optional()).query(async ({ ctx }) => {
+      const row = await getTerminalState(ctx.user.openId);
       if (!row) return null;
       try {
         return {
@@ -3001,18 +3209,18 @@ var appRouter = router({
         return null;
       }
     }),
-    save: publicProcedure.input(
+    save: protectedProcedure.input(
       z4.object({
-        clientId: clientIdSchema,
+        clientId: clientIdSchema.optional(),
         state: jsonText(4e5)
       })
-    ).mutation(async ({ input }) => {
-      const ok = await saveTerminalState(input.clientId, input.state);
+    ).mutation(async ({ ctx, input }) => {
+      const ok = await saveTerminalState(ctx.user.openId, input.state);
       return { ok };
     })
   }),
   backtest: router({
-    saveRun: publicProcedure.input(
+    saveRun: protectedProcedure.input(
       z4.object({
         clientId: clientIdSchema,
         strategy: strategySchema,
@@ -3026,19 +3234,19 @@ var appRouter = router({
         netProfit: z4.number().finite().int(),
         winRate: z4.number().finite().int().min(0).max(100)
       })
-    ).mutation(async ({ input }) => {
-      const id = await saveBacktestRun(input);
+    ).mutation(async ({ ctx, input }) => {
+      const id = await saveBacktestRun({ ...input, clientId: ctx.user.openId });
       return { id };
     }),
-    listRuns: publicProcedure.input(z4.object({ clientId: clientIdSchema })).query(async ({ input }) => {
-      const rows = await listBacktestRuns(input.clientId);
+    listRuns: protectedProcedure.input(z4.object({ clientId: clientIdSchema.optional() }).optional()).query(async ({ ctx }) => {
+      const rows = await listBacktestRuns(ctx.user.openId);
       return rows.map((r) => ({
         ...r,
         createdAt: r.createdAt.getTime()
       }));
     }),
-    deleteRun: publicProcedure.input(z4.object({ clientId: clientIdSchema, id: z4.number().int() })).mutation(async ({ input }) => {
-      await deleteBacktestRun(input.clientId, input.id);
+    deleteRun: protectedProcedure.input(z4.object({ clientId: clientIdSchema.optional(), id: z4.number().int() })).mutation(async ({ ctx, input }) => {
+      await deleteBacktestRun(ctx.user.openId, input.id);
       return { ok: true };
     })
   })

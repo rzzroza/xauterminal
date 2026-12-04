@@ -45,7 +45,9 @@ export default function LiveTrading() {
   });
 
   const me = trpc.auth.me.useQuery();
-  const symbolsQuery = trpc.trading.symbols.useQuery(undefined, { enabled: !!me.data, refetchInterval: 10_000, retry: false });
+  const providersQuery = trpc.trading.providers.useQuery(undefined, { retry: false });
+  const brokerReady = Boolean(providersQuery.data?.some(provider => provider.platform === "MT5" && provider.canConnect && provider.canTrade));
+  const symbolsQuery = trpc.trading.symbols.useQuery(undefined, { enabled: !!me.data && brokerReady, refetchInterval: 10_000, retry: false });
   const symbols = symbolsQuery.data ?? [];
   const supportedSymbols = useMemo(
     () => symbols.filter(item => item.assetClass === "xau" || item.assetClass === "btc"),
@@ -53,10 +55,9 @@ export default function LiveTrading() {
   );
   const symbol = supportedSymbols.find(item => item.symbol === selectedSymbol) ?? supportedSymbols[0];
   const activeSymbol = symbol?.symbol ?? selectedSymbol;
-  const accountQuery = trpc.trading.account.useQuery({ mode }, { enabled: !!me.data, refetchInterval: 5_000, retry: false });
-  const positionsQuery = trpc.trading.positions.useQuery({ mode }, { enabled: !!me.data, refetchInterval: 3_000, retry: false });
-  const statusQuery = trpc.trading.status.useQuery({ mode }, { enabled: !!me.data, refetchInterval: 5_000, retry: false });
-  const providersQuery = trpc.trading.providers.useQuery(undefined, { enabled: !!me.data, retry: false });
+  const accountQuery = trpc.trading.account.useQuery({ mode }, { enabled: !!me.data && brokerReady, refetchInterval: 5_000, retry: false });
+  const positionsQuery = trpc.trading.positions.useQuery({ mode }, { enabled: !!me.data && brokerReady, refetchInterval: 3_000, retry: false });
+  const statusQuery = trpc.trading.status.useQuery({ mode }, { enabled: !!me.data && brokerReady, refetchInterval: 5_000, retry: false });
   const publicQuote = useQuote();
   const candlesQuery = useCandles(timeframe, 240);
   const confirmLive = trpc.trading.confirmLive.useMutation();
@@ -68,7 +69,7 @@ export default function LiveTrading() {
       void positionsQuery.refetch();
     },
   });
-  const autoStatus = trpc.autoTrade.status.useQuery(undefined, { enabled: !!me.data, refetchInterval: 3_000 });
+  const autoStatus = trpc.autoTrade.status.useQuery(undefined, { enabled: !!me.data && brokerReady, refetchInterval: 3_000 });
   const startAuto = trpc.autoTrade.startDemo.useMutation({
     onSuccess: () => { toast.success("Auto-trade Demo aktif"); void autoStatus.refetch(); },
     onError: error => toast.error("Auto-trade tidak dimulai", { description: error.message }),
@@ -123,11 +124,11 @@ export default function LiveTrading() {
     <TerminalShell>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border border-[var(--hair)] bg-[var(--panel)] px-3 py-2">
         <div>
-          <div className="num text-[12px] tracking-[0.18em] text-[var(--amber)]">MT5 EXECUTION GATEWAY</div>
-          <div className="label mt-1">Tidak ada simulator pada halaman live. Feed publik hanya referensi chart.</div>
+          <div className="num text-[12px] tracking-[0.18em] text-[var(--amber)]">{brokerReady ? "MT5 EXECUTION GATEWAY" : "OFFICIAL TERMINAL HANDOFF"}</div>
+          <div className="label mt-1">{brokerReady ? "Tidak ada simulator pada halaman live. Feed publik hanya referensi chart." : "Tidak ada bridge broker aktif. Gunakan terminal resmi Valetax untuk login dan eksekusi dari HP."}</div>
         </div>
         <div className="flex items-center gap-2">
-          <StatusPill tone={statusQuery.data?.connected ? "live" : "dead"}>{statusQuery.data?.connected ? "bridge connected" : "bridge offline"}</StatusPill>
+          <StatusPill tone={brokerReady && statusQuery.data?.connected ? "live" : "dead"}>{brokerReady && statusQuery.data?.connected ? "bridge connected" : "official only"}</StatusPill>
           {!me.data && <span className="label text-[var(--down)]">login diperlukan</span>}
         </div>
       </div>
@@ -156,7 +157,7 @@ export default function LiveTrading() {
             </div>
           </Panel>
 
-          <Panel title="Posisi broker" meta={`${positions.length} posisi`} bodyClassName="overflow-x-auto scroll-thin">
+          {brokerReady ? <Panel title="Posisi broker" meta={`${positions.length} posisi`} bodyClassName="overflow-x-auto scroll-thin">
             <table className="w-full min-w-[680px] border-collapse">
               <thead><tr className="border-b border-[var(--hair)] text-left">{["Ticket", "Symbol", "Side", "Volume", "Open", "Current", "P/L"].map(h => <th key={h} className="label px-3 py-2 font-normal">{h}</th>)}</tr></thead>
               <tbody>
@@ -166,30 +167,38 @@ export default function LiveTrading() {
                 </tr>)}
               </tbody>
             </table>
-          </Panel>
+          </Panel> : <Panel title="Terminal resmi Valetax" meta="tanpa bridge server-side">
+            <div className="space-y-3 p-3">
+              <p className="label leading-relaxed">Mode ini sengaja tidak mengirim order dari website dan tidak menyimpan password broker. Buka terminal resmi, login di sana, lalu lakukan trading langsung melalui Valetax.</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {(providersQuery.data ?? []).filter(provider => (provider.platform === "MT4" || provider.platform === "MT5") && provider.officialWebUrl).map(provider => <a key={provider.id} className="btn-ghost inline-flex min-h-11 items-center justify-between gap-2 px-3 py-2 text-[11px]" href={provider.officialWebUrl ?? undefined} target="_blank" rel="noopener noreferrer"><span>{provider.label} resmi</span><ExternalLink aria-hidden="true" size={13} /></a>)}
+              </div>
+              <p className="text-[10px] leading-relaxed text-[var(--muted-foreground)]">Auto-trade, posisi broker, order dari website, dan login broker internal tetap nonaktif sampai bridge yang menjalankan terminal MetaTrader tersedia.</p>
+            </div>
+          </Panel>}
         </div>
 
         <div className="flex min-w-0 flex-col gap-3">
           <Panel title="Broker & metode login" meta="capability registry" bracket>
             <div className="space-y-2 p-3">
-              <p className="label leading-relaxed">Password broker tidak pernah dikirim ke browser. MT5 Valetax/broker lain harus login di terminal yang berada di belakang bridge server-side.</p>
+              <p className="label leading-relaxed">{brokerReady ? "Password broker tidak pernah dikirim ke browser. MT5 Valetax/broker lain harus login di terminal yang berada di belakang bridge server-side." : "Belum ada bridge server-side pada deployment ini. Link di bawah hanya menuju halaman resmi Valetax; tidak ada login broker atau order yang diproses oleh aplikasi."}</p>
               <div className="space-y-1" aria-live="polite">
                 {(providersQuery.data ?? []).map(provider => {
                   const tone = provider.canConnect ? "live" : provider.status === "not_implemented" ? "dead" : "warn";
                   const status = provider.canTrade ? "READY" : provider.status === "not_implemented" ? "BELUM TERSEDIA" : "PERLU KONFIGURASI";
                   return <div key={provider.id} className="flex items-start justify-between gap-2 border-b border-[var(--hair)] py-2 last:border-0"><div className="min-w-0"><div className="label text-[var(--foreground)]">{provider.label}</div><div className="mt-0.5 text-[10px] leading-relaxed text-[var(--muted-foreground)]">{provider.detail}</div>{provider.officialWebUrl && <a className="mt-1 inline-flex min-h-8 items-center gap-1 text-[10px] text-[var(--amber)] underline-offset-2 hover:underline" href={provider.officialWebUrl} target="_blank" rel="noopener noreferrer">Buka terminal/dokumentasi resmi <ExternalLink aria-hidden="true" size={11} /></a>}</div><StatusPill tone={tone}>{status}</StatusPill></div>;
                 })}
-                {!me.data && <p className="text-[11px] text-[var(--muted-foreground)]">Login aplikasi diperlukan untuk melihat capability provider.</p>}
+                {!me.data && brokerReady && <p className="text-[11px] text-[var(--muted-foreground)]">Login aplikasi diperlukan untuk memakai gateway yang sudah terhubung.</p>}
               </div>
             </div>
           </Panel>
 
-          <Panel title="Akun MT5" meta={account ? `${account.server} · ${account.login}` : mode.toUpperCase()}>
+          {brokerReady && <Panel title="Akun MT5" meta={account ? `${account.server} · ${account.login}` : mode.toUpperCase()}>
             <div className="grid grid-cols-2"><StatCell label="Balance" value={account ? fmtMoney(account.balance) : "—"} /><StatCell label="Equity" value={account ? fmtMoney(account.equity) : "—"} /><StatCell label="Margin" value={account ? fmtMoney(account.margin) : "—"} /><StatCell label="Free margin" value={account ? fmtMoney(account.freeMargin) : "—"} /></div>
             {account && <div className="border-t border-[var(--hair)] px-3 py-2 label">Leverage 1:{account.leverage} · {account.tradeAllowed ? "trade enabled" : "trade disabled"}</div>}
-          </Panel>
+          </Panel>}
 
-          <Panel title="Auto-trade strategi" meta={autoConfig ? `${autoConfig.strategy} · ${autoConfig.interval}` : "strategi default"}>
+          {brokerReady && <Panel title="Auto-trade strategi" meta={autoConfig ? `${autoConfig.strategy} · ${autoConfig.interval}` : "strategi default"}>
             <div className="space-y-2 p-3">
               <p className="label leading-relaxed">Arah BUY/SELL ditentukan oleh sinyal strategi, bukan dipilih manual. Demo-only fail-closed; strategi dan parameter dapat diambil dari tombol “Gunakan di Live” pada Backtest.</p>
               {activeAuto && <div className="border-l-2 border-[var(--amber)] bg-[var(--amber-soft)] px-2 py-1.5 text-[11px]">{activeAuto.state.toUpperCase()} · {activeAuto.lastReason ?? "menunggu poll"}</div>}
@@ -199,9 +208,9 @@ export default function LiveTrading() {
               </div>
               {mode === "live" && <p className="text-[10px] text-[var(--down)]">Auto-trade Live sengaja ditolak sampai flow arm Live selesai dan diverifikasi. Order Live manual tetap memakai nonce konfirmasi.</p>}
             </div>
-          </Panel>
+          </Panel>}
 
-          <Panel title="Order manual (opsional)" meta="advanced operator" bracket>
+          {brokerReady && <Panel title="Order manual (opsional)" meta="advanced operator" bracket>
             <details>
               <summary className="cursor-pointer list-none border-b border-[var(--hair)] px-3 py-2 text-[11px] text-[var(--muted-foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--amber)]">Buka kontrol Buy/Sell manual</summary>
               <div className="p-3">
@@ -216,9 +225,9 @@ export default function LiveTrading() {
               <p className="num mt-2 text-center text-[9px] leading-relaxed text-[var(--muted-foreground)]">{mode === "live" ? "Preview dikunci di server selama 90 detik dan nonce hanya dapat dipakai sekali." : "Order Demo tetap dikirim ke akun MT5 Demo; tidak ada fake fill."}</p>
               </div>
             </details>
-          </Panel>
+          </Panel>}
 
-          <Panel title="Gateway audit"><div className="space-y-2 p-3"><div className="flex justify-between"><span className="label">Server</span><span className="num text-[11px]">{statusQuery.data?.server ?? "—"}</span></div><div className="flex justify-between"><span className="label">Last tick</span><span className="num text-[11px]">{statusQuery.data?.lastTickAt ? fmtTime(statusQuery.data.lastTickAt) : "—"}</span></div><div className="flex justify-between"><span className="label">Symbol count</span><span className="num text-[11px]">{supportedSymbols.length}</span></div></div></Panel>
+          {brokerReady ? <Panel title="Gateway audit"><div className="space-y-2 p-3"><div className="flex justify-between"><span className="label">Server</span><span className="num text-[11px]">{statusQuery.data?.server ?? "—"}</span></div><div className="flex justify-between"><span className="label">Last tick</span><span className="num text-[11px]">{statusQuery.data?.lastTickAt ? fmtTime(statusQuery.data.lastTickAt) : "—"}</span></div><div className="flex justify-between"><span className="label">Symbol count</span><span className="num text-[11px]">{supportedSymbols.length}</span></div></div></Panel> : <Panel title="Status eksekusi"><div className="p-3 text-[11px] leading-relaxed text-[var(--muted-foreground)]">Chart publik di atas hanya referensi. Aplikasi belum terhubung ke akun Valetax, sehingga tidak menampilkan posisi, balance, sinyal eksekusi, atau status order broker.</div></Panel>}
         </div>
       </div>
     </TerminalShell>

@@ -139,7 +139,7 @@ export const appRouter = router({
   }),
 
   trading: router({
-    providers: protectedProcedure.query(() => listTradingProviders()),
+    providers: publicProcedure.query(() => listTradingProviders()),
     status: protectedProcedure.input(z.object({ mode: mt5ModeSchema })).query(async ({ input }) => {
       try {
         return await getMt5Status(input.mode);
