@@ -212,7 +212,9 @@ Jika memakai persistence:
 DATABASE_URL=mysql://user:password@host:3306/database
 ```
 
-Atur environment auth sesuai platform deployment. Untuk menjalankan lokal:
+Atur environment auth sesuai platform deployment. Schema dan migrasi database dikelola di repository private terpisah [`rzzroza/xauterminal-database`](https://github.com/rzzroza/xauterminal-database); repository aplikasi tetap membawa tipe schema runtime yang dibutuhkan server.
+
+Untuk menjalankan lokal:
 
 ```bash
 pnpm dev
@@ -339,6 +341,8 @@ Rotasi `MT5_BRIDGE_TOKEN` jika token pernah masuk log, screenshot, issue, atau e
 ## 11. Backtest tetap tersedia
 
 Buka `/backtest` untuk riset realtime/backtest. Backtest memakai engine deterministik dan data candle, bukan account broker. Strategi yang tersedia meliputi Order Flow, Liquidity Imbalance/FVG, SNR Break-Retest, EMA Cross, dan Price Action Breakout. Hasil backtest tidak menjamin hasil Live karena spread, slippage, contract size, latency, dan aturan broker berbeda.
+
+Voice transcription tersedia melalui prosedur protected `voice.transcribe`. Audio URL diproses server-side dan `MANUS_API_URL`/`MANUS_API_KEY` tidak pernah dikirim ke browser.
 
 ---
 

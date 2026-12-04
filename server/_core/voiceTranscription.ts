@@ -74,6 +74,15 @@ export async function transcribeAudio(
   options: TranscribeOptions
 ): Promise<TranscriptionResponse | TranscriptionError> {
   try {
+    const audioUrl = new URL(options.audioUrl);
+    const blockedHost = /^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|::1|169\.254\.\d{1,3}\.\d{1,3})$/i.test(audioUrl.hostname);
+    if (audioUrl.protocol !== "https:" || blockedHost) {
+      return {
+        error: "Audio URL must use a public HTTPS address",
+        code: "INVALID_FORMAT",
+      };
+    }
+
     // Step 1: Validate environment configuration
     if (!ENV.forgeApiUrl) {
       return {
@@ -94,7 +103,7 @@ export async function transcribeAudio(
     let audioBuffer: Buffer;
     let mimeType: string;
     try {
-      const response = await fetch(options.audioUrl);
+      const response = await fetch(audioUrl, { redirect: "error" });
       if (!response.ok) {
         return {
           error: "Failed to download audio file",

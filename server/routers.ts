@@ -14,6 +14,7 @@ import {
 import { getCandles, getQuote, isTimeframe } from "./market";
 import { closeMt5Position, consumeLiveConfirmation, discoverMt5Symbols, getMt5Account, getMt5Positions, getMt5Status, issueLiveConfirmation, Mt5BridgeError, mt5ModeSchema, placeMt5Order } from "./mt5";
 import { AutoTradeError, getAutoTradeStatusForUser, startAutoTrade, stopAutoTradeForUser } from "./autoTrade";
+import { transcribeAudio } from "./_core/voiceTranscription";
 
 const timeframeSchema = z.enum(["1m", "5m", "15m", "1h"]);
 const clientIdSchema = z.string().regex(/^cli_[a-z0-9_]{8,60}$/, "clientId tidak valid");
@@ -58,6 +59,22 @@ export const appRouter = router({
         success: true,
       } as const;
     }),
+  }),
+
+  voice: router({
+    transcribe: protectedProcedure
+      .input(z.object({
+        audioUrl: z.string().url().max(2_048),
+        language: z.string().trim().min(2).max(16).optional(),
+        prompt: z.string().trim().max(2_000).optional(),
+      }))
+      .mutation(async ({ input }) => {
+        const result = await transcribeAudio(input);
+        if ("error" in result) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: result.error, cause: result });
+        }
+        return result;
+      }),
   }),
 
   market: router({
