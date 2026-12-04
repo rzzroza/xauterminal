@@ -10,6 +10,14 @@ Dokumen ini menjelaskan apa yang harus disiapkan, di mana konfigurasi diletakkan
 
 > **Status penting:** kode aplikasi dan kontrak bridge sudah tersedia, tetapi sandbox ini tidak memiliki terminal MT5, login broker, nama server broker, atau nama simbol broker Anda. Real trading baru aktif setelah bridge berjalan dan berhasil membaca akun broker. Jangan mengirim password, investor password, API token, atau data rekening ke chat.
 
+## Metode login provider
+
+Panel **Broker & metode login** di `/live` menampilkan capability yang benar-benar tersedia dari konfigurasi server. **Valetax MT5** dan broker MT5 lain menggunakan bridge server-side yang terhubung ke terminal MT5. Karena itu password broker tidak dimasukkan ke browser XAU//TERM dan tidak disimpan di localStorage. Login dilakukan pada terminal MT5 di mesin bridge, lalu server membaca status, simbol, akun, posisi, quote, dan order melalui kontrak `mt5-bridge/bridge_contract.md`.
+
+Valetax juga menyediakan halaman MT4/MT5 Web resmi untuk trading manual dari HP. Link pada panel provider adalah fixed allowlist dan membuka halaman resmi di tab baru. Jalur web terminal ini tidak otomatis membuat posisi muncul di dashboard XAU//TERM karena tidak memberikan API order/reconciliation kepada aplikasi.
+
+MT4 belum boleh memakai adapter MT5. Integrasi MT4 membutuhkan bridge atau Expert Advisor MT4 terpisah dengan kontrak, idempotency, normalisasi volume/price, dan test Demo sendiri. cTrader juga belum aktif; integrasinya membutuhkan aplikasi cTrader Open API, OAuth state/PKCE, token refresh/revocation, account mapping, adapter order, dan reconciliation. UI akan menandainya `BELUM TERSEDIA` atau `PERLU KONFIGURASI`, bukan berpura-pura login.
+
 ---
 
 ## 1. Yang harus disiapkan

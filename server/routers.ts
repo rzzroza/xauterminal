@@ -32,6 +32,7 @@ import {
   tickAutoTrade,
 } from "./direct/service";
 import { DirectStoreError } from "./direct/store";
+import { listTradingProviders } from "./providers";
 
 const timeframeSchema = z.enum(["1m", "5m", "15m", "1h"]);
 const clientIdSchema = z.string().regex(/^cli_[a-z0-9_]{8,60}$/, "clientId tidak valid");
@@ -138,6 +139,7 @@ export const appRouter = router({
   }),
 
   trading: router({
+    providers: protectedProcedure.query(() => listTradingProviders()),
     status: protectedProcedure.input(z.object({ mode: mt5ModeSchema })).query(async ({ input }) => {
       try {
         return await getMt5Status(input.mode);

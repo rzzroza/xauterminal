@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { ExternalLink } from "lucide-react";
 import CandleChart from "@/components/CandleChart";
 import TerminalShell from "@/components/TerminalShell";
 import { EmptyRow, Panel, Segmented, StatCell, StatusPill } from "@/components/ui-kit";
@@ -55,6 +56,7 @@ export default function LiveTrading() {
   const accountQuery = trpc.trading.account.useQuery({ mode }, { enabled: !!me.data, refetchInterval: 5_000, retry: false });
   const positionsQuery = trpc.trading.positions.useQuery({ mode }, { enabled: !!me.data, refetchInterval: 3_000, retry: false });
   const statusQuery = trpc.trading.status.useQuery({ mode }, { enabled: !!me.data, refetchInterval: 5_000, retry: false });
+  const providersQuery = trpc.trading.providers.useQuery(undefined, { enabled: !!me.data, retry: false });
   const publicQuote = useQuote();
   const candlesQuery = useCandles(timeframe, 240);
   const confirmLive = trpc.trading.confirmLive.useMutation();
@@ -130,10 +132,10 @@ export default function LiveTrading() {
         </div>
       </div>
 
-      {(symbolsQuery.isError || accountQuery.isError || positionsQuery.isError || statusQuery.isError || candlesQuery.isError) && (
+      {(symbolsQuery.isError || accountQuery.isError || positionsQuery.isError || statusQuery.isError || candlesQuery.isError || providersQuery.isError) && (
         <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 border border-[var(--down)]/40 bg-[var(--panel)] px-3 py-2 text-[11px] text-[var(--down)]">
-          <span>{symbolsQuery.error?.message ?? accountQuery.error?.message ?? positionsQuery.error?.message ?? statusQuery.error?.message ?? "Feed MT5 gagal dimuat."}</span>
-          <button type="button" className="btn-ghost min-h-9 px-2 py-1" onClick={() => { void symbolsQuery.refetch(); void accountQuery.refetch(); void positionsQuery.refetch(); void statusQuery.refetch(); void candlesQuery.refetch(); }}>Coba lagi</button>
+          <span>{symbolsQuery.error?.message ?? accountQuery.error?.message ?? positionsQuery.error?.message ?? statusQuery.error?.message ?? providersQuery.error?.message ?? "Feed MT5 gagal dimuat."}</span>
+          <button type="button" className="btn-ghost min-h-9 px-2 py-1" onClick={() => { void symbolsQuery.refetch(); void accountQuery.refetch(); void positionsQuery.refetch(); void statusQuery.refetch(); void providersQuery.refetch(); void candlesQuery.refetch(); }}>Coba lagi</button>
         </div>
       )}
 
@@ -168,6 +170,20 @@ export default function LiveTrading() {
         </div>
 
         <div className="flex min-w-0 flex-col gap-3">
+          <Panel title="Broker & metode login" meta="capability registry" bracket>
+            <div className="space-y-2 p-3">
+              <p className="label leading-relaxed">Password broker tidak pernah dikirim ke browser. MT5 Valetax/broker lain harus login di terminal yang berada di belakang bridge server-side.</p>
+              <div className="space-y-1" aria-live="polite">
+                {(providersQuery.data ?? []).map(provider => {
+                  const tone = provider.canConnect ? "live" : provider.status === "not_implemented" ? "dead" : "warn";
+                  const status = provider.canTrade ? "READY" : provider.status === "not_implemented" ? "BELUM TERSEDIA" : "PERLU KONFIGURASI";
+                  return <div key={provider.id} className="flex items-start justify-between gap-2 border-b border-[var(--hair)] py-2 last:border-0"><div className="min-w-0"><div className="label text-[var(--foreground)]">{provider.label}</div><div className="mt-0.5 text-[10px] leading-relaxed text-[var(--muted-foreground)]">{provider.detail}</div>{provider.officialWebUrl && <a className="mt-1 inline-flex min-h-8 items-center gap-1 text-[10px] text-[var(--amber)] underline-offset-2 hover:underline" href={provider.officialWebUrl} target="_blank" rel="noopener noreferrer">Buka terminal/dokumentasi resmi <ExternalLink aria-hidden="true" size={11} /></a>}</div><StatusPill tone={tone}>{status}</StatusPill></div>;
+                })}
+                {!me.data && <p className="text-[11px] text-[var(--muted-foreground)]">Login aplikasi diperlukan untuk melihat capability provider.</p>}
+              </div>
+            </div>
+          </Panel>
+
           <Panel title="Akun MT5" meta={account ? `${account.server} · ${account.login}` : mode.toUpperCase()}>
             <div className="grid grid-cols-2"><StatCell label="Balance" value={account ? fmtMoney(account.balance) : "—"} /><StatCell label="Equity" value={account ? fmtMoney(account.equity) : "—"} /><StatCell label="Margin" value={account ? fmtMoney(account.margin) : "—"} /><StatCell label="Free margin" value={account ? fmtMoney(account.freeMargin) : "—"} /></div>
             {account && <div className="border-t border-[var(--hair)] px-3 py-2 label">Leverage 1:{account.leverage} · {account.tradeAllowed ? "trade enabled" : "trade disabled"}</div>}
