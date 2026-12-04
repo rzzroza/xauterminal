@@ -378,10 +378,10 @@ export const appRouter = router({
   }),
 
   terminal: router({
-    load: publicProcedure
-      .input(z.object({ clientId: clientIdSchema }))
-      .query(async ({ input }) => {
-        const row = await getTerminalState(input.clientId);
+    load: protectedProcedure
+      .input(z.object({ clientId: clientIdSchema }).optional())
+      .query(async ({ ctx }) => {
+        const row = await getTerminalState(ctx.user.openId);
         if (!row) return null;
         try {
           return {
@@ -392,21 +392,21 @@ export const appRouter = router({
           return null;
         }
       }),
-    save: publicProcedure
+    save: protectedProcedure
       .input(
         z.object({
-          clientId: clientIdSchema,
+          clientId: clientIdSchema.optional(),
           state: jsonText(400_000),
         })
       )
-      .mutation(async ({ input }) => {
-        const ok = await saveTerminalState(input.clientId, input.state);
+      .mutation(async ({ ctx, input }) => {
+        const ok = await saveTerminalState(ctx.user.openId, input.state);
         return { ok };
       }),
   }),
 
   backtest: router({
-    saveRun: publicProcedure
+    saveRun: protectedProcedure
       .input(
         z.object({
           clientId: clientIdSchema,
@@ -422,23 +422,23 @@ export const appRouter = router({
           winRate: z.number().finite().int().min(0).max(100),
         })
       )
-      .mutation(async ({ input }) => {
-        const id = await saveBacktestRun(input);
+      .mutation(async ({ ctx, input }) => {
+        const id = await saveBacktestRun({ ...input, clientId: ctx.user.openId });
         return { id };
       }),
-    listRuns: publicProcedure
-      .input(z.object({ clientId: clientIdSchema }))
-      .query(async ({ input }) => {
-        const rows = await listBacktestRuns(input.clientId);
+    listRuns: protectedProcedure
+      .input(z.object({ clientId: clientIdSchema.optional() }).optional())
+      .query(async ({ ctx }) => {
+        const rows = await listBacktestRuns(ctx.user.openId);
         return rows.map(r => ({
           ...r,
           createdAt: r.createdAt.getTime(),
         }));
       }),
-    deleteRun: publicProcedure
-      .input(z.object({ clientId: clientIdSchema, id: z.number().int() }))
-      .mutation(async ({ input }) => {
-        await deleteBacktestRun(input.clientId, input.id);
+    deleteRun: protectedProcedure
+      .input(z.object({ clientId: clientIdSchema.optional(), id: z.number().int() }))
+      .mutation(async ({ ctx, input }) => {
+        await deleteBacktestRun(ctx.user.openId, input.id);
         return { ok: true };
       }),
   }),

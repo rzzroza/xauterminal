@@ -187,7 +187,7 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
             >
               <span className="num text-[9px] opacity-60">{item.code}</span>
               <span className="label" style={{ color: active ? "var(--amber)" : undefined }}>
-                {item.href === "/live" ? "Live" : "Backtest"}
+                {item.href === "/live" ? "Live" : item.href === "/backtest" ? "Backtest" : "Direct"}
               </span>
               {active && <span className="absolute top-0 h-px w-10 bg-[var(--amber)]" />}
             </Link>

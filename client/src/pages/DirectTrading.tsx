@@ -197,16 +197,25 @@ export default function DirectTrading() {
         </div>
       </div>
 
+      {(overview.isError || market.isError || logs.isError || autoStatus.isError) && (
+        <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 border border-[var(--down)]/40 bg-[var(--panel)] px-3 py-2 text-[11px] text-[var(--down)]">
+          <span>{overview.error?.message ?? market.error?.message ?? logs.error?.message ?? autoStatus.error?.message ?? "Data direct trading gagal dimuat."}</span>
+          <button type="button" className="btn-ghost min-h-9 px-2 py-1" onClick={() => { void overview.refetch(); void market.refetch(); void logs.refetch(); void autoStatus.refetch(); }}>Coba lagi</button>
+        </div>
+      )}
+
       <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_352px]">
         <div className="flex min-w-0 flex-col gap-3">
           <Panel title="Pasar exchange" meta={`${instruments.length} instrumen`} action={<Segmented options={ENVIRONMENTS} value={environment} onChange={setEnvironment} />} bodyClassName="overflow-x-auto scroll-thin">
             <table className="w-full min-w-[560px] border-collapse">
               <thead><tr className="border-b border-[var(--hair)] text-left">{["Symbol", "Status", "Bid", "Ask", "Step", "Min"].map(h => <th key={h} className="label px-3 py-2 font-normal">{h}</th>)}</tr></thead>
               <tbody>
-                {instruments.length === 0 && <EmptyRow colSpan={6}>Memuat instrumen exchange…</EmptyRow>}
+                {market.isLoading && <EmptyRow colSpan={6}>Memuat instrumen exchange…</EmptyRow>}
+                {market.isError && <EmptyRow colSpan={6}>Instrumen gagal dimuat. Tekan “Coba lagi”.</EmptyRow>}
+                {!market.isLoading && !market.isError && instruments.length === 0 && <EmptyRow colSpan={6}>Belum ada instrumen tersedia.</EmptyRow>}
                 {instruments.map(item => (
-                  <tr key={item.symbol} className={`cursor-pointer border-b border-[var(--hair)] last:border-0 ${item.symbol === symbol ? "bg-[var(--amber-soft)]" : ""}`} onClick={() => setSymbol(item.symbol)}>
-                    <td className="num px-3 py-2 text-[11px]">{item.assetClass.toUpperCase()} · {item.symbol}</td>
+                  <tr key={item.symbol} className={`border-b border-[var(--hair)] last:border-0 ${item.symbol === symbol ? "bg-[var(--amber-soft)]" : ""}`} aria-selected={item.symbol === symbol}>
+                    <td className="px-3 py-2"><button type="button" className="min-h-9 text-left" onClick={() => setSymbol(item.symbol)} aria-label={`Pilih ${item.symbol}`}>{item.assetClass.toUpperCase()} · {item.symbol}</button></td>
                     <td className="num px-3 py-2 text-[11px]">{item.status}</td>
                     <td className="num px-3 py-2 text-[11px]">{fmtPrice(item.bid)}</td>
                     <td className="num px-3 py-2 text-[11px]">{fmtPrice(item.ask)}</td>

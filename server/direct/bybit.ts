@@ -166,10 +166,18 @@ export async function getDirectInstruments(
   const base = BASE_URL[environment];
   const results: DirectInstrument[] = [];
   for (const symbol of SUPPORTED_DIRECT_SYMBOLS) {
-    const [info, ticker] = await Promise.all([
-      send(base, "GET", "/v5/market/instruments-info", { category: "linear", symbol }),
-      send(base, "GET", "/v5/market/tickers", { category: "linear", symbol }),
-    ]);
+    let info: unknown;
+    let ticker: unknown;
+    try {
+      [info, ticker] = await Promise.all([
+        send(base, "GET", "/v5/market/instruments-info", { category: "linear", symbol }),
+        send(base, "GET", "/v5/market/tickers", { category: "linear", symbol }),
+      ]);
+    } catch {
+      // Discovery is best-effort per symbol. A provider timeout or maintenance
+      // response for one market must not hide healthy instruments.
+      continue;
+    }
     const list = z
       .object({ list: z.array(instrumentSchema) })
       .safeParse(info);

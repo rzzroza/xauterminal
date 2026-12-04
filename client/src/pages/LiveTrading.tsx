@@ -130,6 +130,13 @@ export default function LiveTrading() {
         </div>
       </div>
 
+      {(symbolsQuery.isError || accountQuery.isError || positionsQuery.isError || statusQuery.isError || candlesQuery.isError) && (
+        <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 border border-[var(--down)]/40 bg-[var(--panel)] px-3 py-2 text-[11px] text-[var(--down)]">
+          <span>{symbolsQuery.error?.message ?? accountQuery.error?.message ?? positionsQuery.error?.message ?? statusQuery.error?.message ?? "Feed MT5 gagal dimuat."}</span>
+          <button type="button" className="btn-ghost min-h-9 px-2 py-1" onClick={() => { void symbolsQuery.refetch(); void accountQuery.refetch(); void positionsQuery.refetch(); void statusQuery.refetch(); void candlesQuery.refetch(); }}>Coba lagi</button>
+        </div>
+      )}
+
       <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_352px]">
         <div className="flex min-w-0 flex-col gap-3">
           <Panel

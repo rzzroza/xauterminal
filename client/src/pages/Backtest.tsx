@@ -5,6 +5,7 @@ import EquityCurve from "@/components/EquityCurve";
 import TerminalShell from "@/components/TerminalShell";
 import { EmptyRow, Panel, Segmented, StatCell } from "@/components/ui-kit";
 import { useClientId } from "@/hooks/useMarket";
+import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import {
   computeMetrics,
@@ -77,6 +78,7 @@ function TextField({
 
 export default function Backtest() {
   const clientId = useClientId();
+  const auth = useAuth();
   const utils = trpc.useUtils();
 
   const [strategy, setStrategy] = useState<StrategyId>("orderflow");
@@ -112,7 +114,7 @@ export default function Backtest() {
   const meta = STRATEGIES.find(s => s.id === strategy)!;
   const deferredCursor = useDeferredValue(cursor);
 
-  const runsQuery = trpc.backtest.listRuns.useQuery({ clientId }, { refetchOnWindowFocus: false, retry: 1 });
+  const runsQuery = trpc.backtest.listRuns.useQuery({ clientId }, { enabled: Boolean(auth.user), refetchOnWindowFocus: false, retry: 1 });
   const saveRun = trpc.backtest.saveRun.useMutation({
     onSuccess: () => {
       utils.backtest.listRuns.invalidate();
@@ -555,10 +557,10 @@ export default function Backtest() {
                       <button
                         type="button"
                         onClick={save}
-                        disabled={saving || saveRun.isPending}
+                        disabled={!auth.user || saving || saveRun.isPending}
                         className="btn-ghost px-2 py-1 disabled:opacity-40"
                       >
-                        {saving ? "Menyimpan…" : "Simpan ke vault"}
+                        {!auth.user ? "Login untuk menyimpan" : saving ? "Menyimpan…" : "Simpan ke vault"}
                       </button>
                     </div>
                   }
@@ -623,6 +625,14 @@ export default function Backtest() {
 
           <Panel title="Run tersimpan" meta="Trade Vault" bodyClassName="divide-y divide-[var(--hair)]">
             {runsQuery.isLoading && <p className="px-3 py-4 text-[11px] text-[var(--muted-foreground)]">Memuat…</p>}
+            {runsQuery.isError && (
+              <div role="alert" className="flex flex-wrap items-center gap-2 px-3 py-3 text-[11px] text-[var(--down)]">
+                <span>Trade Vault tidak dapat dihubungi: {runsQuery.error.message}</span>
+                <button type="button" className="btn-ghost min-h-9 px-2 py-1" onClick={() => void runsQuery.refetch()}>
+                  Coba lagi
+                </button>
+              </div>
+            )}
             {runsQuery.data?.length === 0 && (
               <p className="px-3 py-4 text-[11px] text-[var(--muted-foreground)]">
                 Belum ada run tersimpan. Jalankan simulasi lalu tekan “Simpan ke vault”.

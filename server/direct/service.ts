@@ -542,6 +542,12 @@ async function tickOne(config: DirectAutoConfig) {
       takeProfit: signal.target,
       orderLinkId,
     });
+    // Advance the deterministic bar cursor immediately after the broker
+    // response. Audit logging must not cause the same order to be submitted
+    // again on the next tick.
+    patch.lastProcessedBar = barTime;
+    patch.orderCount = config.orderCount + 1;
+    patch.lastOrderAt = Date.now();
     await logDirectOrder({
       userId: config.userId,
       configId: config.id,
@@ -555,9 +561,6 @@ async function tickOne(config: DirectAutoConfig) {
       status: "submitted",
       message: "auto-trade",
     });
-    patch.lastProcessedBar = barTime;
-    patch.orderCount = config.orderCount + 1;
-    patch.lastOrderAt = Date.now();
     patch.lastReason = `order ${signal.side} ${qty} dikirim`;
     return patch;
   } catch (error) {

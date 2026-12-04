@@ -252,6 +252,10 @@ async function pollEntry(entry: Entry) {
     }
 
     const quote = await getMt5Quote("demo", config.symbol);
+    if (quote.symbol !== config.symbol) {
+      status.lastReason = "quote symbol mismatch";
+      return;
+    }
     const quoteAge = Date.now() - brokerTimeMs(quote.tickTime);
     if (!Number.isFinite(quoteAge) || quoteAge < 0 || quoteAge > 15_000) {
       status.lastReason = "quote stale";
