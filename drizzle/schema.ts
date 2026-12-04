@@ -39,7 +39,7 @@ export type InsertUser = typeof users.$inferInsert;
 
 /**
  * Trade Vault: one row per anonymous terminal (per-device client id).
- * The whole paper-account snapshot (balance, open positions, closed trades,
+ * The whole terminal snapshot (balance, open positions, closed trades,
  * preferences) lives in `state` so a refresh or a new browser session restores
  * exactly what the trader left behind.
  */
