@@ -265,8 +265,13 @@ function higherTimeframeBias(candles: Candle[], end: number): Bias {
   const values = [...closes.values()];
   if (values.length < 4) return "neutral";
   const recent = values.slice(-4);
-  const up = recent[3] > recent[2] && recent[2] >= recent[1];
-  const down = recent[3] < recent[2] && recent[2] <= recent[1];
+  const slope = Math.abs(recent[3] - recent[0]) / Math.max(1, Math.abs(recent[0]));
+  // A few monotonic closes are not enough to call an H1/M15 trend on XAU.
+  // Require a material move; otherwise keep the bias neutral and let the
+  // sweep/MSS/displacement rules decide.
+  const material = slope >= 0.0015;
+  const up = material && recent[3] > recent[2] && recent[2] >= recent[1] && recent[1] >= recent[0];
+  const down = material && recent[3] < recent[2] && recent[2] <= recent[1] && recent[1] <= recent[0];
   return up ? "bullish" : down ? "bearish" : "neutral";
 }
 
@@ -378,7 +383,13 @@ export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (S
 
   if (cfg.strategy === "liquidity") {
     const look = Math.max(8, Math.round(p.lookback));
-    const maxWait = Math.min(12, Math.max(3, Math.round(p.atrMult * 4)));
+    // Liquidity is found over the wider lookback, but MSS is a local
+    // structure break after the sweep. Using the entire liquidity lookback
+    // here made confirmation require an unrealistic break of the old range.
+    const structureLook = Math.max(3, Math.min(8, Math.round(look / 2)));
+    // Give the post-sweep displacement/retrace enough bars on M5/M15 while
+    // keeping a hard cap so stale setups cannot turn into late entries.
+    const maxWait = Math.min(12, Math.max(4, Math.round(p.atrMult * 8)));
     type Sweep = { side: Side; index: number; extreme: number; level: number; bias: Bias; mssIndex?: number; zoneLo?: number; zoneHi?: number; entry?: number; target?: number; stop?: number; hasFvg?: boolean };
     const sweeps: Sweep[] = [];
     for (let i = look; i < n; i++) {
@@ -405,7 +416,7 @@ export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (S
           continue;
         }
         const bar = candles[i];
-        const priorFrom = Math.max(sweep.index - look, 0);
+        const priorFrom = Math.max(sweep.index - structureLook, 0);
         let structure = sweep.side === "buy" ? -Infinity : Infinity;
         for (let j = priorFrom; j < sweep.index; j++) {
           structure = sweep.side === "buy" ? Math.max(structure, candles[j].h) : Math.min(structure, candles[j].l);
