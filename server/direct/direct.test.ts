@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomBytes } from "node:crypto";
 import { openSecret, sealSecret } from "./crypto";
 import { mexcSignature, roundToStep, type DirectInstrument } from "./mexc";
-import { assertEnvironmentAllowed, DirectTradeError, validateOrderShape } from "./service";
+import {
+  assertEnvironmentAllowed,
+  DirectTradeError,
+  validateOrderShape,
+} from "./service";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -31,10 +35,14 @@ describe("direct exchange secrets", () => {
   it("rejects a secret opened with another owner or a tampered payload", () => {
     vi.stubEnv("EXCHANGE_ENCRYPTION_KEY", randomBytes(32).toString("base64"));
     const sealed = sealSecret("api-secret-value", "user-1:mexc:demo");
-    expect(() => openSecret(sealed, "user-2:mexc:demo")).toThrow(/tidak dapat dibuka/);
+    expect(() => openSecret(sealed, "user-2:mexc:demo")).toThrow(
+      /tidak dapat dibuka/
+    );
     const parts = sealed.split(".");
     parts[3] = Buffer.from("tampered").toString("base64url");
-    expect(() => openSecret(parts.join("."), "user-1:mexc:demo")).toThrow(/tidak dapat dibuka/);
+    expect(() => openSecret(parts.join("."), "user-1:mexc:demo")).toThrow(
+      /tidak dapat dibuka/
+    );
   });
 
   it("fails closed when the encryption key is missing", () => {
@@ -59,27 +67,54 @@ describe("mexc adapter", () => {
 
 describe("direct order validation", () => {
   it("accepts a valid buy with stop and target on the correct sides", () => {
-    expect(validateOrderShape(instrument, { side: "buy", qty: 0.01, stopLoss: 2380, takeProfit: 2450 })).toMatchObject({
+    expect(
+      validateOrderShape(instrument, {
+        side: "buy",
+        qty: 0.01,
+        stopLoss: 2380,
+        takeProfit: 2450,
+      })
+    ).toMatchObject({
       qty: 0.01,
     });
   });
 
   it("rejects stop/target on the wrong side of the market", () => {
     expect(() =>
-      validateOrderShape(instrument, { side: "buy", qty: 0.01, stopLoss: 2410, takeProfit: null })
+      validateOrderShape(instrument, {
+        side: "buy",
+        qty: 0.01,
+        stopLoss: 2410,
+        takeProfit: null,
+      })
     ).toThrow(DirectTradeError);
     expect(() =>
-      validateOrderShape(instrument, { side: "sell", qty: 0.01, stopLoss: 2390, takeProfit: null })
+      validateOrderShape(instrument, {
+        side: "sell",
+        qty: 0.01,
+        stopLoss: 2390,
+        takeProfit: null,
+      })
     ).toThrow(DirectTradeError);
   });
 
   it("rejects quantities outside the step grid and notional above the cap", () => {
     expect(() =>
-      validateOrderShape(instrument, { side: "buy", qty: 0.0001, stopLoss: null, takeProfit: null })
+      validateOrderShape(instrument, {
+        side: "buy",
+        qty: 0.0001,
+        stopLoss: null,
+        takeProfit: null,
+      })
     ).toThrow(/Quantity/);
     vi.stubEnv("DIRECT_MAX_NOTIONAL_USDT", "10");
     expect(() =>
-      validateOrderShape(instrument, { side: "buy", qty: 0.01, stopLoss: null, takeProfit: null })
+      validateOrderShape(instrument, {
+        side: "buy",
+        qty: 0.01,
+        stopLoss: null,
+        takeProfit: null,
+      })
     ).toThrow(/Notional/);
   });
 

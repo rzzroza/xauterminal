@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { ENV } from "../_core/env";
 import {
   buildStrategySignals,
@@ -54,7 +54,9 @@ export function assertEnvironmentAllowed(environment: DirectEnvironment) {
   }
 }
 
-function credentialsOf(account: Awaited<ReturnType<typeof getExchangeAccount>>) {
+function credentialsOf(
+  account: Awaited<ReturnType<typeof getExchangeAccount>>
+) {
   if (!account) {
     throw new DirectTradeError(
       "Akun exchange belum terhubung. Simpan API key MEXC terlebih dahulu.",
@@ -81,7 +83,10 @@ export async function connectExchange(input: {
     environment: input.environment,
   };
   if (credentials.apiKey.length < 8 || credentials.apiSecret.length < 8) {
-    throw new DirectTradeError("API key/secret terlalu pendek.", "INVALID_CREDENTIALS");
+    throw new DirectTradeError(
+      "API key/secret terlalu pendek.",
+      "INVALID_CREDENTIALS"
+    );
   }
   // Validate before persisting: a wrong key must never be stored.
   const account = await getDirectAccount(credentials);
@@ -101,12 +106,18 @@ export async function connectExchange(input: {
   };
 }
 
-export async function disconnectExchange(userId: string, environment: DirectEnvironment) {
+export async function disconnectExchange(
+  userId: string,
+  environment: DirectEnvironment
+) {
   await deleteExchangeAccount(userId, environment);
   return { ok: true };
 }
 
-export async function getDirectOverview(userId: string, environment: DirectEnvironment) {
+export async function getDirectOverview(
+  userId: string,
+  environment: DirectEnvironment
+) {
   const [accounts, account] = await Promise.all([
     listExchangeAccounts(userId),
     getExchangeAccount(userId, environment).catch(() => null),
@@ -140,51 +151,18 @@ export async function getDirectMarket(environment: DirectEnvironment) {
   return getDirectInstruments(environment);
 }
 
-/* ------------------------------ manual orders ----------------------------- */
+/* ----------------------------- order safety ------------------------------- */
 
-type OrderPayload = {
-  environment: DirectEnvironment;
-  symbol: string;
+type ValidatableOrder = {
   side: "buy" | "sell";
   qty: number;
   stopLoss: number | null;
   takeProfit: number | null;
 };
 
-const confirmations = new Map<
-  string,
-  { userId: string; payload: OrderPayload; expiresAt: number }
->();
-
-export function issueDirectConfirmation(userId: string, payload: OrderPayload) {
-  const token = `${randomUUID()}${randomUUID().replaceAll("-", "")}`;
-  const expiresAt = Date.now() + 90_000;
-  confirmations.set(token, { userId, payload, expiresAt });
-  return { token, expiresAt };
-}
-
-function consumeDirectConfirmation(userId: string, token: string, payload: OrderPayload) {
-  const stored = confirmations.get(token);
-  confirmations.delete(token);
-  return Boolean(
-    stored &&
-      stored.userId === userId &&
-      stored.expiresAt > Date.now() &&
-      JSON.stringify(stored.payload) === JSON.stringify(payload)
-  );
-}
-
-function instrumentOf(instruments: DirectInstrument[], symbol: string) {
-  const instrument = instruments.find(item => item.symbol === normalizeMexcSymbol(symbol));
-  if (!instrument) {
-    throw new DirectTradeError("Simbol tidak didukung untuk direct trading.", "UNSUPPORTED_SYMBOL");
-  }
-  return instrument;
-}
-
 export function validateOrderShape(
   instrument: DirectInstrument,
-  order: Pick<OrderPayload, "side" | "qty" | "stopLoss" | "takeProfit">
+  order: ValidatableOrder
 ) {
   const { qty, side, stopLoss, takeProfit } = order;
   if (
@@ -198,13 +176,20 @@ export function validateOrderShape(
     instrument.minQty <= 0 ||
     instrument.maxQty < instrument.minQty
   ) {
-    throw new DirectTradeError("Instrumen exchange tidak sedang tradeable.", "INSTRUMENT_NOT_TRADEABLE");
+    throw new DirectTradeError(
+      "Instrumen exchange tidak sedang tradeable.",
+      "INSTRUMENT_NOT_TRADEABLE"
+    );
   }
   if (!Number.isFinite(qty) || qty <= 0) {
     throw new DirectTradeError("Quantity tidak valid.", "INVALID_QTY");
   }
   const rounded = roundToStep(qty, instrument.qtyStep);
-  if (!Number.isFinite(rounded) || rounded < instrument.minQty || rounded > instrument.maxQty) {
+  if (
+    !Number.isFinite(rounded) ||
+    rounded < instrument.minQty ||
+    rounded > instrument.maxQty
+  ) {
     throw new DirectTradeError(
       `Quantity harus kelipatan ${instrument.qtyStep} antara ${instrument.minQty} dan ${instrument.maxQty}.`,
       "INVALID_QTY"
@@ -217,20 +202,35 @@ export function validateOrderShape(
   if (stopLoss !== null && (!Number.isFinite(stopLoss) || stopLoss <= 0)) {
     throw new DirectTradeError("Stop loss tidak valid.", "INVALID_STOP");
   }
-  if (takeProfit !== null && (!Number.isFinite(takeProfit) || takeProfit <= 0)) {
+  if (
+    takeProfit !== null &&
+    (!Number.isFinite(takeProfit) || takeProfit <= 0)
+  ) {
     throw new DirectTradeError("Take profit tidak valid.", "INVALID_TARGET");
   }
   if (side === "buy" && stopLoss !== null && stopLoss >= reference) {
-    throw new DirectTradeError("Stop loss BUY harus di bawah harga ask.", "INVALID_STOP");
+    throw new DirectTradeError(
+      "Stop loss BUY harus di bawah harga ask.",
+      "INVALID_STOP"
+    );
   }
   if (side === "sell" && stopLoss !== null && stopLoss <= reference) {
-    throw new DirectTradeError("Stop loss SELL harus di atas harga bid.", "INVALID_STOP");
+    throw new DirectTradeError(
+      "Stop loss SELL harus di atas harga bid.",
+      "INVALID_STOP"
+    );
   }
   if (side === "buy" && takeProfit !== null && takeProfit <= reference) {
-    throw new DirectTradeError("Take profit BUY harus di atas harga ask.", "INVALID_TARGET");
+    throw new DirectTradeError(
+      "Take profit BUY harus di atas harga ask.",
+      "INVALID_TARGET"
+    );
   }
   if (side === "sell" && takeProfit !== null && takeProfit >= reference) {
-    throw new DirectTradeError("Take profit SELL harus di bawah harga bid.", "INVALID_TARGET");
+    throw new DirectTradeError(
+      "Take profit SELL harus di bawah harga bid.",
+      "INVALID_TARGET"
+    );
   }
   const notional = rounded * reference;
   if (notional > ENV.directMaxNotionalUsdt) {
@@ -240,124 +240,6 @@ export function validateOrderShape(
     );
   }
   return { qty: rounded, notional, reference };
-}
-
-export async function placeOrder(
-  userId: string,
-  input: OrderPayload & { liveConfirmation?: string }
-) {
-  assertEnvironmentAllowed(input.environment);
-  const account = await getExchangeAccount(userId, input.environment);
-  const credentials = credentialsOf(account);
-  const instruments = await getDirectInstruments(input.environment);
-  const instrument = instrumentOf(instruments, input.symbol);
-  const { qty } = validateOrderShape(instrument, input);
-
-  const payload: OrderPayload = {
-    environment: input.environment,
-    symbol: input.symbol,
-    side: input.side,
-    qty,
-    stopLoss: input.stopLoss,
-    takeProfit: input.takeProfit,
-  };
-  if (
-    input.environment === "live" &&
-    (!input.liveConfirmation ||
-      !consumeDirectConfirmation(userId, input.liveConfirmation, payload))
-  ) {
-    throw new DirectTradeError(
-      "Order Live memerlukan konfirmasi server yang valid.",
-      "LIVE_CONFIRMATION_REQUIRED"
-    );
-  }
-
-  const orderLinkId = `xauterm_${randomUUID().replaceAll("-", "").slice(0, 30)}`;
-  try {
-    const result = await placeDirectOrder(credentials, {
-      symbol: payload.symbol,
-      side: payload.side,
-      qty,
-      stopLoss: payload.stopLoss,
-      takeProfit: payload.takeProfit,
-      orderLinkId,
-    });
-    await logDirectOrder({
-      userId,
-      environment: payload.environment,
-      symbol: payload.symbol,
-      side: payload.side,
-      qty,
-      stopLoss: payload.stopLoss,
-      takeProfit: payload.takeProfit,
-      exchangeOrderId: result.orderId,
-      status: "submitted",
-    });
-    return result;
-  } catch (error) {
-    await logDirectOrder({
-      userId,
-      environment: payload.environment,
-      symbol: payload.symbol,
-      side: payload.side,
-      qty,
-      stopLoss: payload.stopLoss,
-      takeProfit: payload.takeProfit,
-      status: "rejected",
-      message: error instanceof Error ? error.message.slice(0, 500) : "order gagal",
-    }).catch(() => undefined);
-    throw error;
-  }
-}
-
-export async function closePosition(
-  userId: string,
-  input: { environment: DirectEnvironment; symbol: string; liveConfirmation?: string }
-) {
-  assertEnvironmentAllowed(input.environment);
-  const account = await getExchangeAccount(userId, input.environment);
-  const credentials = credentialsOf(account);
-  const positions = await getDirectPositions(credentials, input.symbol);
-  const position = positions[0];
-  if (!position) throw new DirectTradeError("Tidak ada posisi untuk ditutup.", "NO_POSITION");
-
-  const payload: OrderPayload = {
-    environment: input.environment,
-    symbol: position.symbol,
-    side: position.side === "buy" ? "sell" : "buy",
-    qty: position.size,
-    stopLoss: null,
-    takeProfit: null,
-  };
-  if (
-    input.environment === "live" &&
-    (!input.liveConfirmation ||
-      !consumeDirectConfirmation(userId, input.liveConfirmation, payload))
-  ) {
-    throw new DirectTradeError(
-      "Close Live memerlukan konfirmasi server yang valid.",
-      "LIVE_CONFIRMATION_REQUIRED"
-    );
-  }
-  const result = await placeDirectOrder(credentials, {
-    symbol: position.symbol,
-    side: payload.side,
-    qty: position.size,
-    stopLoss: null,
-    takeProfit: null,
-    orderLinkId: `xauterm_close_${randomUUID().replaceAll("-", "").slice(0, 24)}`,
-    reduceOnly: true,
-  });
-  await logDirectOrder({
-    userId,
-    environment: input.environment,
-    symbol: position.symbol,
-    side: payload.side,
-    qty: position.size,
-    status: "closed",
-    exchangeOrderId: result.orderId,
-  });
-  return result;
 }
 
 export async function getOrderLogs(userId: string) {
@@ -381,10 +263,13 @@ export type AutoTradeStartInput = {
 
 export async function startAutoTrade(input: AutoTradeStartInput) {
   assertEnvironmentAllowed(input.environment);
-  const account = await getExchangeAccount(input.userId, input.environment);
-  credentialsOf(account);
+  if (input.environment === "live") {
+    const account = await getExchangeAccount(input.userId, input.environment);
+    credentialsOf(account);
+  }
   const symbol = normalizeMexcSymbol(input.symbol);
-  const id = `direct_${input.userId}_${input.environment}_${symbol}_${input.timeframe}`.slice(0, 80);
+  const configKey = `${input.userId}:mexc:${input.environment}:${symbol}:${input.timeframe}`;
+  const id = `direct_${createHash("sha256").update(configKey).digest("hex")}`;
   await upsertAutoConfig({
     id,
     userId: input.userId,
@@ -411,9 +296,15 @@ export async function startAutoTrade(input: AutoTradeStartInput) {
 export async function stopAutoTrade(userId: string, id: string) {
   const config = await getAutoConfig(id);
   if (!config || config.userId !== userId) {
-    throw new DirectTradeError("Konfigurasi auto-trade tidak ditemukan.", "NOT_FOUND");
+    throw new DirectTradeError(
+      "Konfigurasi auto-trade tidak ditemukan.",
+      "NOT_FOUND"
+    );
   }
-  await updateAutoConfig(id, { state: "stopped", lastReason: "dihentikan oleh user" });
+  await updateAutoConfig(id, {
+    state: "stopped",
+    lastReason: "dihentikan oleh user",
+  });
   return { ok: true };
 }
 
@@ -462,12 +353,18 @@ async function tickOne(config: DirectAutoConfig) {
       patch.lastReason = "Live direct dinonaktifkan server";
       return patch;
     }
-    const account = await getExchangeAccount(config.userId, config.environment as DirectEnvironment);
-    const credentials = credentialsOf(account);
+    const paper = config.environment === "demo";
+    const account = paper
+      ? null
+      : await getExchangeAccount(
+          config.userId,
+          config.environment as DirectEnvironment
+        );
+    const credentials = paper ? null : credentialsOf(account);
     const timeframe = config.timeframe as Timeframe;
 
     const candles = await getDirectCandles(
-      credentials.environment,
+      paper ? "demo" : credentials!.environment,
       config.symbol,
       timeframe,
       config.bars
@@ -478,7 +375,10 @@ async function tickOne(config: DirectAutoConfig) {
     }
     const closed = candles.slice(0, -1);
     const barTime = closed[closed.length - 1].t;
-    if (config.lastProcessedBar !== null && barTime <= config.lastProcessedBar) {
+    if (
+      config.lastProcessedBar !== null &&
+      barTime <= config.lastProcessedBar
+    ) {
       patch.lastReason = "menunggu candle tertutup berikutnya";
       return patch;
     }
@@ -490,15 +390,24 @@ async function tickOne(config: DirectAutoConfig) {
       return patch;
     }
 
-    const instruments = await getDirectInstruments(credentials.environment);
-    const instrument = instruments.find(item => item.symbol === normalizeMexcSymbol(config.symbol));
+    const instruments = await getDirectInstruments(
+      paper ? "demo" : credentials!.environment
+    );
+    const instrument = instruments.find(
+      item => item.symbol === normalizeMexcSymbol(config.symbol)
+    );
     if (!instrument) {
       patch.lastReason = "instrumen tidak tersedia";
       return patch;
     }
     const bid = instrument.bid;
     const ask = instrument.ask;
-    if (bid === null || ask === null || !Number.isFinite(bid) || !Number.isFinite(ask)) {
+    if (
+      bid === null ||
+      ask === null ||
+      !Number.isFinite(bid) ||
+      !Number.isFinite(ask)
+    ) {
       patch.lastReason = "quote tidak tersedia";
       return patch;
     }
@@ -507,10 +416,12 @@ async function tickOne(config: DirectAutoConfig) {
       return patch;
     }
 
-    const [balance, positions] = await Promise.all([
-      getDirectAccount(credentials),
-      getDirectPositions(credentials, config.symbol),
-    ]);
+    const [balance, positions] = paper
+      ? ([{ equity: config.balance }, []] as const)
+      : await Promise.all([
+          getDirectAccount(credentials!),
+          getDirectPositions(credentials!, config.symbol),
+        ]);
     const dayKey = new Date().toISOString().slice(0, 10);
     let dayStartEquity = config.dayStartEquity;
     if (config.dayKey !== dayKey || dayStartEquity === null) {
@@ -535,15 +446,26 @@ async function tickOne(config: DirectAutoConfig) {
       patch.lastReason = "sizing tidak aman";
       return patch;
     }
-    const orderLinkId = `xauterm_auto_${config.id.slice(-18)}_${barTime}`.slice(0, 36);
-    const result = await placeDirectOrder(credentials, {
-      symbol: config.symbol,
+    const validated = validateOrderShape(instrument, {
       side: signal.side,
       qty,
       stopLoss: signal.stop,
       takeProfit: signal.target,
-      orderLinkId,
     });
+    const orderLinkId = `xauterm_auto_${config.id.slice(-18)}_${barTime}`.slice(
+      0,
+      36
+    );
+    const result = paper
+      ? { orderId: orderLinkId }
+      : await placeDirectOrder(credentials!, {
+          symbol: config.symbol,
+          side: signal.side,
+          qty: validated.qty,
+          stopLoss: signal.stop,
+          takeProfit: signal.target,
+          orderLinkId,
+        });
     // Advance the deterministic bar cursor immediately after the broker
     // response. Audit logging must not cause the same order to be submitted
     // again on the next tick.
@@ -553,26 +475,34 @@ async function tickOne(config: DirectAutoConfig) {
     await logDirectOrder({
       userId: config.userId,
       configId: config.id,
-      environment: credentials.environment,
+      environment: config.environment,
       symbol: config.symbol,
       side: signal.side,
-      qty,
+      qty: validated.qty,
       stopLoss: signal.stop,
       takeProfit: signal.target,
       exchangeOrderId: result.orderId,
-      status: "submitted",
-      message: "auto-trade",
+      status: paper ? "paper" : "submitted",
+      message: paper
+        ? "paper trade; tidak ada order dikirim ke MEXC"
+        : "auto-trade",
     });
-    patch.lastReason = `order ${signal.side} ${qty} dikirim`;
+    patch.lastReason = paper
+      ? `paper ${signal.side} ${qty} dicatat; tidak dikirim ke MEXC`
+      : `order ${signal.side} ${qty} dikirim`;
     return patch;
   } catch (error) {
-    patch.lastError = error instanceof Error ? error.message.slice(0, 500) : "auto-trade gagal";
+    patch.lastError =
+      error instanceof Error ? error.message.slice(0, 500) : "auto-trade gagal";
     patch.lastReason = "error; dicoba pada tick berikutnya";
     return patch;
   }
 }
 
-export async function tickAutoTrade(options?: { configId?: string; userId?: string }) {
+export async function tickAutoTrade(options?: {
+  configId?: string;
+  userId?: string;
+}) {
   let configs: DirectAutoConfig[];
   if (options?.configId) {
     const config = await getAutoConfig(options.configId);
@@ -586,9 +516,16 @@ export async function tickAutoTrade(options?: { configId?: string; userId?: stri
   const results: { id: string; reason?: string; error?: string }[] = [];
   for (const config of configs) {
     const leaseToken = randomUUID();
-    const claimed = await claimAutoConfig(config.id, leaseToken, Date.now() + 180_000);
+    const claimed = await claimAutoConfig(
+      config.id,
+      leaseToken,
+      Date.now() + 180_000
+    );
     if (!claimed) {
-      results.push({ id: config.id, reason: "tick sedang diproses worker lain" });
+      results.push({
+        id: config.id,
+        reason: "tick sedang diproses worker lain",
+      });
       continue;
     }
     try {
@@ -596,8 +533,10 @@ export async function tickAutoTrade(options?: { configId?: string; userId?: stri
       await updateAutoConfig(config.id, patch);
       results.push({
         id: config.id,
-        reason: typeof patch.lastReason === "string" ? patch.lastReason : undefined,
-        error: typeof patch.lastError === "string" ? patch.lastError : undefined,
+        reason:
+          typeof patch.lastReason === "string" ? patch.lastReason : undefined,
+        error:
+          typeof patch.lastError === "string" ? patch.lastError : undefined,
       });
     } finally {
       // Release only our lease. A late worker must not clear a newer lease.

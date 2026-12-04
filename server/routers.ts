@@ -15,7 +15,6 @@ import { getCandles, getQuote, isTimeframe } from "./market";
 import { transcribeAudio } from "./_core/voiceTranscription";
 import { MEXCError } from "./direct/mexc";
 import {
-  closePosition,
   connectExchange,
   DirectTradeError,
   disconnectExchange,
@@ -23,18 +22,23 @@ import {
   getDirectMarket,
   getDirectOverview,
   getOrderLogs,
-  issueDirectConfirmation,
-  placeOrder,
   startAutoTrade as startDirectAuto,
   stopAutoTrade as stopDirectAuto,
-  tickAutoTrade,
 } from "./direct/service";
 import { DirectStoreError } from "./direct/store";
 
 const timeframeSchema = z.enum(["1m", "5m", "15m", "1h"]);
-const clientIdSchema = z.string().regex(/^cli_[a-z0-9_]{8,60}$/, "clientId tidak valid");
-const strategySchema = z.enum(["orderflow", "liquidity", "imbalance", "snr", "emacross", "breakout"]);
-const orderSideSchema = z.enum(["buy", "sell"]);
+const clientIdSchema = z
+  .string()
+  .regex(/^cli_[a-z0-9_]{8,60}$/, "clientId tidak valid");
+const strategySchema = z.enum([
+  "orderflow",
+  "liquidity",
+  "imbalance",
+  "snr",
+  "emacross",
+  "breakout",
+]);
 const strategyParamsSchema = z.object({
   riskPct: z.number().finite().min(0.1).max(100),
   rr: z.number().finite().min(0.5).max(20),
@@ -54,29 +58,27 @@ const autoTradeStrategySchema = z.object({
   commissionPerLot: z.number().finite().nonnegative(),
 });
 const jsonText = (max: number) =>
-  z.string().max(max).refine(value => {
-    try {
-      const parsed = JSON.parse(value);
-      return parsed !== null && typeof parsed === "object";
-    } catch {
-      return false;
-    }
-  }, "payload JSON tidak valid");
+  z
+    .string()
+    .max(max)
+    .refine(value => {
+      try {
+        const parsed = JSON.parse(value);
+        return parsed !== null && typeof parsed === "object";
+      } catch {
+        return false;
+      }
+    }, "payload JSON tidak valid");
 
 const directEnvironmentSchema = z.enum(["demo", "live"]);
 const directSymbolSchema = z.enum(["XAUT_USDT", "PAXG_USDT", "BTC_USDT"]);
-const directOrderSchema = z.object({
-  environment: directEnvironmentSchema,
-  symbol: directSymbolSchema,
-  side: orderSideSchema,
-  qty: z.number().finite().positive().max(1_000),
-  stopLoss: z.number().finite().positive().nullable(),
-  takeProfit: z.number().finite().positive().nullable(),
-});
 
 function mapDirectError(error: unknown): never {
   if (error instanceof DirectTradeError || error instanceof DirectStoreError) {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: error.message,
+    });
   }
   if (error instanceof MEXCError) {
     throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
@@ -99,15 +101,21 @@ export const appRouter = router({
 
   voice: router({
     transcribe: protectedProcedure
-      .input(z.object({
-        audioUrl: z.string().url().max(2_048),
-        language: z.string().trim().min(2).max(16).optional(),
-        prompt: z.string().trim().max(2_000).optional(),
-      }))
+      .input(
+        z.object({
+          audioUrl: z.string().url().max(2_048),
+          language: z.string().trim().min(2).max(16).optional(),
+          prompt: z.string().trim().max(2_000).optional(),
+        })
+      )
       .mutation(async ({ input }) => {
         const result = await transcribeAudio(input);
         if ("error" in result) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: result.error, cause: result });
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: result.error,
+            cause: result,
+          });
         }
         return result;
       }),
@@ -155,12 +163,14 @@ export const appRouter = router({
         }
       }),
     connect: protectedProcedure
-      .input(z.object({
-        environment: directEnvironmentSchema,
-        label: z.string().trim().min(1).max(96),
-        apiKey: z.string().trim().min(8).max(200),
-        apiSecret: z.string().trim().min(8).max(400),
-      }))
+      .input(
+        z.object({
+          environment: directEnvironmentSchema,
+          label: z.string().trim().min(1).max(96),
+          apiKey: z.string().trim().min(8).max(200),
+          apiSecret: z.string().trim().min(8).max(400),
+        })
+      )
       .mutation(async ({ ctx, input }) => {
         try {
           return await connectExchange({ ...input, userId: ctx.user.openId });
@@ -173,31 +183,6 @@ export const appRouter = router({
       .mutation(async ({ ctx, input }) => {
         try {
           return await disconnectExchange(ctx.user.openId, input.environment);
-        } catch (error) {
-          mapDirectError(error);
-        }
-      }),
-    confirmLive: protectedProcedure
-      .input(directOrderSchema.extend({ environment: z.literal("live") }))
-      .mutation(({ ctx, input }) => issueDirectConfirmation(ctx.user.openId, input)),
-    placeOrder: protectedProcedure
-      .input(directOrderSchema.extend({ liveConfirmation: z.string().min(32).max(128).optional() }))
-      .mutation(async ({ ctx, input }) => {
-        try {
-          return await placeOrder(ctx.user.openId, input);
-        } catch (error) {
-          mapDirectError(error);
-        }
-      }),
-    closePosition: protectedProcedure
-      .input(z.object({
-        environment: directEnvironmentSchema,
-        symbol: directSymbolSchema,
-        liveConfirmation: z.string().min(32).max(128).optional(),
-      }))
-      .mutation(async ({ ctx, input }) => {
-        try {
-          return await closePosition(ctx.user.openId, input);
         } catch (error) {
           mapDirectError(error);
         }
@@ -217,17 +202,19 @@ export const appRouter = router({
       }
     }),
     startAuto: protectedProcedure
-      .input(z.object({
-        environment: directEnvironmentSchema,
-        symbol: directSymbolSchema,
-        timeframe: timeframeSchema,
-        strategy: autoTradeStrategySchema,
-        maxSpread: z.number().finite().nonnegative().max(1_000),
-        maxPositions: z.number().int().min(1).max(10),
-        dailyLossPct: z.number().finite().min(0).max(100),
-        riskPct: z.number().finite().min(0.1).max(10),
-        candleLimit: z.number().int().min(60).max(1_000).optional(),
-      }))
+      .input(
+        z.object({
+          environment: directEnvironmentSchema,
+          symbol: directSymbolSchema,
+          timeframe: timeframeSchema,
+          strategy: autoTradeStrategySchema,
+          maxSpread: z.number().finite().nonnegative().max(1_000),
+          maxPositions: z.number().int().min(1).max(10),
+          dailyLossPct: z.number().finite().min(0).max(100),
+          riskPct: z.number().finite().min(0.1).max(10),
+          candleLimit: z.number().int().min(60).max(1_000).optional(),
+        })
+      )
       .mutation(async ({ ctx, input }) => {
         try {
           return await startDirectAuto({ ...input, userId: ctx.user.openId });
@@ -240,15 +227,6 @@ export const appRouter = router({
       .mutation(async ({ ctx, input }) => {
         try {
           return await stopDirectAuto(ctx.user.openId, input.id);
-        } catch (error) {
-          mapDirectError(error);
-        }
-      }),
-    tickNow: protectedProcedure
-      .input(z.object({ id: z.string().min(1).max(80) }))
-      .mutation(async ({ ctx, input }) => {
-        try {
-          return await tickAutoTrade({ configId: input.id, userId: ctx.user.openId });
         } catch (error) {
           mapDirectError(error);
         }
@@ -301,7 +279,10 @@ export const appRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const id = await saveBacktestRun({ ...input, clientId: ctx.user.openId });
+        const id = await saveBacktestRun({
+          ...input,
+          clientId: ctx.user.openId,
+        });
         return { id };
       }),
     listRuns: protectedProcedure
@@ -314,7 +295,9 @@ export const appRouter = router({
         }));
       }),
     deleteRun: protectedProcedure
-      .input(z.object({ clientId: clientIdSchema.optional(), id: z.number().int() }))
+      .input(
+        z.object({ clientId: clientIdSchema.optional(), id: z.number().int() })
+      )
       .mutation(async ({ ctx, input }) => {
         await deleteBacktestRun(ctx.user.openId, input.id);
         return { ok: true };

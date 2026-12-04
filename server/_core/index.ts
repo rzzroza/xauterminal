@@ -7,15 +7,20 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic } from "./static";
 import { registerAutomationRoutes } from "./automation";
+import { installSecurityMiddleware } from "./security";
 
 export async function createApp(devServer?: import("http").Server) {
   const app = express();
+  installSecurityMiddleware(app);
   // tRPC payloads are bounded by router schemas; keep the parser limit close to those bounds.
   app.use(express.json({ limit: "2mb" }));
   app.use(express.urlencoded({ limit: "128kb", extended: true }));
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
   app.get("/api/platform/config.js", (_req, res) => {
-    res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
+    res
+      .set("Cache-Control", "no-store")
+      .type("application/javascript")
+      .send(publicPlatformScript());
   });
   registerOAuthRoutes(app);
   registerAutomationRoutes(app);
@@ -34,7 +39,8 @@ export async function createApp(devServer?: import("http").Server) {
       }
     }
     if (rate.size > 10_000) {
-      for (const [entryKey, entry] of rate) if (now - entry.startedAt >= 60_000) rate.delete(entryKey);
+      for (const [entryKey, entry] of rate)
+        if (now - entry.startedAt >= 60_000) rate.delete(entryKey);
     }
     next();
   });

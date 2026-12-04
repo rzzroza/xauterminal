@@ -1,7 +1,13 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Express } from "express";
 import { ENV } from "./env";
 import { tickAutoTrade } from "../direct/service";
+
+const MAX_CLOCK_SKEW_MS = 5 * 60_000;
+const MIN_REQUEST_INTERVAL_MS = 30_000;
+let inFlight = false;
+let lastAcceptedAt = 0;
+const seenSignatures = new Map<string, number>();
 
 function safeEqual(left: string, right: string) {
   const a = Buffer.from(left, "utf8");
@@ -9,31 +15,60 @@ function safeEqual(left: string, right: string) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/**
- * Scheduler entry point for direct auto-trade. A GitHub Actions cron (or any
- * scheduler) calls this every few minutes with AUTOMATION_SECRET, so no
- * persistent worker or VPS is required.
- */
+function signatureFor(secret: string, timestamp: string, body: string) {
+  return createHmac("sha256", secret)
+    .update(`${timestamp}.${body}`, "utf8")
+    .digest("hex");
+}
+
+function pruneReplayCache(now: number) {
+  for (const [signature, expiresAt] of seenSignatures) {
+    if (expiresAt <= now) seenSignatures.delete(signature);
+  }
+}
+
+/** Scheduler entry point. Requests must be fresh HMAC-signed messages. */
 export function registerAutomationRoutes(app: Express) {
   app.post("/api/automation/direct-tick", async (req, res) => {
     const secret = ENV.automationSecret;
     if (!secret) {
-      res.status(503).json({ ok: false, error: "AUTOMATION_SECRET is not configured" });
+      res.status(503).json({ ok: false, error: "automation unavailable" });
       return;
     }
-    const provided = req.header("x-automation-secret") ?? "";
-    if (!safeEqual(provided, secret)) {
+
+    const now = Date.now();
+    pruneReplayCache(now);
+    const timestamp = req.header("x-automation-timestamp") ?? "";
+    const providedSignature = req.header("x-automation-signature") ?? "";
+    const timestampMs = Number(timestamp) * 1000;
+    const body = JSON.stringify(req.body ?? {});
+    const expectedSignature = signatureFor(secret, timestamp, body);
+
+    if (
+      !/^\d{10,13}$/.test(timestamp) ||
+      !Number.isFinite(timestampMs) ||
+      Math.abs(now - timestampMs) > MAX_CLOCK_SKEW_MS ||
+      !safeEqual(providedSignature, expectedSignature) ||
+      seenSignatures.has(providedSignature)
+    ) {
       res.status(401).json({ ok: false, error: "unauthorized" });
       return;
     }
+    if (now - lastAcceptedAt < MIN_REQUEST_INTERVAL_MS || inFlight) {
+      res.status(429).json({ ok: false, error: "tick sedang dibatasi" });
+      return;
+    }
+
+    seenSignatures.set(providedSignature, now + MAX_CLOCK_SKEW_MS);
+    lastAcceptedAt = now;
+    inFlight = true;
     try {
       const result = await tickAutoTrade();
       res.json({ ok: true, at: new Date().toISOString(), ...result });
-    } catch (error) {
-      res.status(500).json({
-        ok: false,
-        error: error instanceof Error ? error.message : "tick failed",
-      });
+    } catch {
+      res.status(500).json({ ok: false, error: "tick gagal" });
+    } finally {
+      inFlight = false;
     }
   });
 }

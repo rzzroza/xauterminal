@@ -32,6 +32,19 @@ function useChart() {
   return context;
 }
 
+function safeCssIdentifier(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_-]/g, "");
+}
+
+function safeCssColor(value: string): string | null {
+  const color = value.trim();
+  if (color.length > 128 || /[;{}<>"'`]/.test(color)) return null;
+  if (/^#[0-9a-f]{3,8}$/i.test(color)) return color;
+  if (/^(?:rgb|hsl)a?\([^()]{1,112}\)$/i.test(color)) return color;
+  if (/^[a-zA-Z]{1,32}$/.test(color)) return color;
+  return null;
+}
+
 function ChartContainer({
   id,
   className,
@@ -71,6 +84,7 @@ const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
   const colorConfig = Object.entries(config).filter(
     ([, config]) => config.theme || config.color
   );
+  const safeId = safeCssIdentifier(id);
 
   if (!colorConfig.length) {
     return null;
@@ -82,13 +96,15 @@ const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
         __html: Object.entries(THEMES)
           .map(
             ([theme, prefix]) => `
-${prefix} [data-chart=${id}] {
+${prefix} [data-chart=${safeId}] {
 ${colorConfig
   .map(([key, itemConfig]) => {
     const color =
       itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ||
       itemConfig.color;
-    return color ? `  --color-${key}: ${color};` : null;
+    const safeColor = color ? safeCssColor(color) : null;
+    const safeKey = safeCssIdentifier(key);
+    return safeColor ? `  --color-${safeKey}: ${safeColor};` : null;
   })
   .join("\n")}
 }
