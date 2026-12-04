@@ -5,7 +5,6 @@ import { registerOAuthRoutes } from "./oauth";
 import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
-import { serveStatic } from "./static";
 
 export async function createApiApp() {
   const app = express();
@@ -45,6 +44,5 @@ export async function createApiApp() {
       createContext,
     })
   );
-  serveStatic(app);
   return app;
 }

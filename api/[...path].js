@@ -1,6 +1,6 @@
 // server/_core/apiApp.ts
 import "dotenv/config";
-import express2 from "express";
+import express from "express";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 
 // shared/const.ts
@@ -1061,7 +1061,7 @@ var Mt5BridgeError = class extends Error {
     this.name = "Mt5BridgeError";
   }
 };
-async function request(path2, schema, init) {
+async function request(path, schema, init) {
   if (!ENV.mt5BridgeUrl || !ENV.mt5BridgeToken) {
     throw new Mt5BridgeError(
       "MT5 bridge belum dikonfigurasi.",
@@ -1072,7 +1072,7 @@ async function request(path2, schema, init) {
   const timer = setTimeout(() => controller.abort(), 7e3);
   try {
     const response = await fetch(
-      `${ENV.mt5BridgeUrl.replace(/\/$/, "")}${path2}`,
+      `${ENV.mt5BridgeUrl.replace(/\/$/, "")}${path}`,
       {
         ...init,
         signal: controller.signal,
@@ -1504,29 +1504,11 @@ async function createContext(opts) {
   };
 }
 
-// server/_core/static.ts
-import express from "express";
-import fs from "fs";
-import path from "path";
-function serveStatic(app) {
-  const distPath = path.resolve(import.meta.dirname, "public");
-  if (!fs.existsSync(distPath)) {
-    console.error(`Could not find the build directory: ${distPath}, make sure to build the client first`);
-  }
-  app.use(express.static(distPath));
-  app.get("/404", (_req, res) => {
-    res.status(404).sendFile(path.resolve(distPath, "index.html"));
-  });
-  app.use("*", (_req, res) => {
-    res.sendFile(path.resolve(distPath, "index.html"));
-  });
-}
-
 // server/_core/apiApp.ts
 async function createApiApp() {
-  const app = express2();
-  app.use(express2.json({ limit: "2mb" }));
-  app.use(express2.urlencoded({ limit: "128kb", extended: true }));
+  const app = express();
+  app.use(express.json({ limit: "2mb" }));
+  app.use(express.urlencoded({ limit: "128kb", extended: true }));
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
   app.get("/api/platform/config.js", (_req, res) => {
     res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
@@ -1560,7 +1542,6 @@ async function createApiApp() {
       createContext
     })
   );
-  serveStatic(app);
   return app;
 }
 
