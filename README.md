@@ -344,7 +344,11 @@ Rotasi `MT5_BRIDGE_TOKEN` jika token pernah masuk log, screenshot, issue, atau e
 
 ## 11. Backtest tetap tersedia
 
-Buka `/backtest` untuk riset realtime/backtest. Backtest memakai engine deterministik dan data candle, bukan account broker. Strategi yang tersedia meliputi Order Flow, Liquidity Imbalance/FVG, SNR Break-Retest, EMA Cross, dan Price Action Breakout. Hasil backtest tidak menjamin hasil Live karena spread, slippage, contract size, latency, dan aturan broker berbeda.
+Buka `/backtest` untuk riset realtime/backtest. Backtest memakai engine deterministik dan data candle, bukan account broker. Strategi yang tersedia meliputi Order Flow, **Liquidity Sweep + MSS**, Liquidity Imbalance/FVG, SNR Break-Retest, EMA Cross, dan Price Action Breakout. Liquidity Sweep + MSS mendeteksi BSL di atas swing/equal high, SSL di bawah swing/equal low, high/low sesi, serta level psikologis; lalu menunggu rejection, MSS, displacement, dan retrace ke FVG/order block. SL ditempatkan di balik wick sweep dengan buffer ATR dan TP diarahkan ke liquidity lawan atau fallback RR. Entry langsung pada spike/sweep ditolak.
+
+Strategi menggunakan candle tertutup. Timestamp candle diasumsikan UTC; data feed yang tidak memiliki timestamp valid atau belum cukup untuk bias H1/M15 menghasilkan neutral/no-trade, bukan bias yang dikarang. Bias memakai agregasi M15 untuk feed 1m/5m dan H1 untuk feed yang lebih tinggi; eksekusi dapat memakai 1m/5m. Session high/low dan level psikologis bukan jaminan liquidity aktual. London–New York overlap, berita makro AS, spread, slippage, dan noise XAU/USD tetap harus dibatasi melalui max spread, daily loss, max positions, dan risk per trade.
+
+Alternatif akun trading yang sudah operasional adalah akun broker **MetaTrader 5** melalui `/live` dan MT5 bridge, selain akun perpetual direct Bybit melalui `/direct`. `/live` melakukan discovery simbol exact dari broker sehingga bisa memakai `XAUUSD`, `GOLD`, suffix, atau nama broker lain; jangan menebak nama simbol. Direct Exchange saat ini hanya mengklaim dukungan Bybit untuk `XAUTUSDT`, `PAXGUSDT`, dan `BTCUSDT`. Provider exchange tambahan belum diaktifkan karena credential/passphrase, bracket SL/TP, precision, demo/live base URL, rate-limit handling, dan reconciliation harus diuji end-to-end terlebih dahulu; jangan memasukkan API key provider lain ke UI yang masih berlabel Bybit.
 
 Voice transcription tersedia melalui prosedur protected `voice.transcribe`. Audio URL diproses server-side dan `MANUS_API_URL`/`MANUS_API_KEY` tidak pernah dikirim ke browser.
 

@@ -9,7 +9,7 @@ export type Candle = { t: number; o: number; h: number; l: number; c: number; v:
 export type Timeframe = "1m" | "5m" | "15m" | "1h";
 export type Side = "buy" | "sell";
 
-export type StrategyId = "orderflow" | "imbalance" | "snr" | "emacross" | "breakout";
+export type StrategyId = "orderflow" | "liquidity" | "imbalance" | "snr" | "emacross" | "breakout";
 
 export type StrategyParams = {
   riskPct: number;
@@ -117,6 +117,13 @@ export const STRATEGIES: { id: StrategyId; name: string; tagline: string; blurb:
     tagline: "Momentum + volume",
     blurb:
       "Masuk saat harga menembus ekstrem struktur dengan volume di atas rata-rata, menandakan agresi pembeli/penjual.",
+  },
+  {
+    id: "liquidity",
+    name: "Liquidity Sweep + MSS",
+    tagline: "BSL/SSL · FVG · displacement",
+    blurb:
+      "Menunggu sweep BSL/SSL, rejection, market structure shift, displacement, lalu retrace ke FVG/order block. Bias memakai struktur H1/M15 jika data cukup.",
   },
   {
     id: "imbalance",
@@ -238,6 +245,83 @@ export function pivots(candles: Candle[], k = 2) {
 
 export type StrategySignal = { side: Side; stop: number; target: number; reason: string; ref: number };
 
+type Bias = "bullish" | "bearish" | "neutral";
+
+function sessionId(timestamp: number) {
+  const hour = new Date(timestamp).getUTCHours();
+  const day = new Date(timestamp).toISOString().slice(0, 10);
+  if (hour >= 0 && hour < 7) return `${day}:asia`;
+  if (hour >= 7 && hour < 13) return `${day}:london`;
+  if (hour >= 13 && hour < 21) return `${day}:newyork`;
+  return `${day}:off`; // UTC assumption is explicit; callers must normalize timestamps.
+}
+
+function higherTimeframeBias(candles: Candle[], end: number): Bias {
+  if (end < 8) return "neutral";
+  const duration = Math.max(60_000, candles[Math.min(end, candles.length - 1)].t - candles[Math.max(0, end - 1)].t);
+  const bucketMs = duration <= 5 * 60_000 ? 15 * 60_000 : 60 * 60_000;
+  const closes = new Map<number, number>();
+  for (let i = 0; i < end; i++) closes.set(Math.floor(candles[i].t / bucketMs), candles[i].c);
+  const values = [...closes.values()];
+  if (values.length < 4) return "neutral";
+  const recent = values.slice(-4);
+  const up = recent[3] > recent[2] && recent[2] >= recent[1];
+  const down = recent[3] < recent[2] && recent[2] <= recent[1];
+  return up ? "bullish" : down ? "bearish" : "neutral";
+}
+
+function psychologicalLevels(price: number, step = 50) {
+  const base = Math.floor(price / step) * step;
+  return [base, base + step, base - step];
+}
+
+function liquidityLevels(candles: Candle[], i: number, look: number) {
+  const from = Math.max(0, i - look);
+  let swingHigh = -Infinity;
+  let swingLow = Infinity;
+  for (let j = from; j < i; j++) {
+    swingHigh = Math.max(swingHigh, candles[j].h);
+    swingLow = Math.min(swingLow, candles[j].l);
+  }
+  const highs: number[] = [];
+  const lows: number[] = [];
+  for (let j = from; j < i; j++) {
+    if (Math.abs(candles[j].h - swingHigh) <= Math.max(0.08, swingHigh * 0.00015)) highs.push(candles[j].h);
+    if (Math.abs(candles[j].l - swingLow) <= Math.max(0.08, swingLow * 0.00015)) lows.push(candles[j].l);
+  }
+  const session = sessionId(candles[i].t);
+  let sessionHigh = -Infinity;
+  let sessionLow = Infinity;
+  let previousSession = "";
+  for (let j = from; j < i; j++) {
+    if (sessionId(candles[j].t) === session) {
+      sessionHigh = Math.max(sessionHigh, candles[j].h);
+      sessionLow = Math.min(sessionLow, candles[j].l);
+    }
+  }
+  for (let j = i - 1; j >= from; j--) {
+    const candidate = sessionId(candles[j].t);
+    if (candidate !== session) {
+      previousSession = candidate;
+      break;
+    }
+  }
+  let previousSessionHigh = -Infinity;
+  let previousSessionLow = Infinity;
+  if (previousSession) {
+    for (let j = from; j < i; j++) {
+      if (sessionId(candles[j].t) === previousSession) {
+        previousSessionHigh = Math.max(previousSessionHigh, candles[j].h);
+        previousSessionLow = Math.min(previousSessionLow, candles[j].l);
+      }
+    }
+  }
+  const psych = psychologicalLevels(candles[i].c);
+  const bsl = Math.max(swingHigh, ...highs, sessionHigh, previousSessionHigh, ...psych.filter(level => level > candles[i].c));
+  const ssl = Math.min(swingLow, ...lows, sessionLow, previousSessionLow, ...psych.filter(level => level < candles[i].c));
+  return { bsl, ssl };
+}
+
 export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (StrategySignal | null)[] {
   const n = candles.length;
   const signals = new Array<StrategySignal | null>(n).fill(null);
@@ -287,6 +371,89 @@ export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (S
         signals[i] = { side: "buy", stop: c.c - risk, target: c.c + risk * p.rr, reason: `Breakout ${look}b + volume ${(c.v / volAvg[i]).toFixed(1)}x`, ref: c.c };
       } else if (c.c < lowest[i] && volumeOk && closePos < 0.4) {
         signals[i] = { side: "sell", stop: c.c + risk, target: c.c - risk * p.rr, reason: `Breakdown ${look}b + volume ${(c.v / volAvg[i]).toFixed(1)}x`, ref: c.c };
+      }
+    }
+    return signals;
+  }
+
+  if (cfg.strategy === "liquidity") {
+    const look = Math.max(8, Math.round(p.lookback));
+    const maxWait = Math.min(12, Math.max(3, Math.round(p.atrMult * 4)));
+    type Sweep = { side: Side; index: number; extreme: number; level: number; bias: Bias; mssIndex?: number; zoneLo?: number; zoneHi?: number; entry?: number; target?: number; stop?: number; hasFvg?: boolean };
+    const sweeps: Sweep[] = [];
+    for (let i = look; i < n; i++) {
+      const c = candles[i];
+      const atrNow = atrSeries[i];
+      if (!Number.isFinite(atrNow) || atrNow <= 0) continue;
+      const { bsl, ssl } = liquidityLevels(candles, i, look);
+      const range = c.h - c.l;
+      if (range <= 0) continue;
+      const closePos = (c.c - c.l) / range;
+      const rejectionBuffer = atrNow * 0.08;
+      // A wick through liquidity that closes back inside is a sweep; a close
+      // beyond the level is a breakout and is intentionally ignored here.
+      if (Number.isFinite(ssl) && c.l < ssl - rejectionBuffer && c.c > ssl && closePos >= 0.45) {
+        sweeps.push({ side: "buy", index: i, extreme: c.l, level: ssl, bias: higherTimeframeBias(candles, i) });
+      } else if (Number.isFinite(bsl) && c.h > bsl + rejectionBuffer && c.c < bsl && closePos <= 0.55) {
+        sweeps.push({ side: "sell", index: i, extreme: c.h, level: bsl, bias: higherTimeframeBias(candles, i) });
+      }
+
+      for (let s = sweeps.length - 1; s >= 0; s--) {
+        const sweep = sweeps[s];
+        if (i <= sweep.index || i - sweep.index > maxWait) {
+          if (i - sweep.index > maxWait) sweeps.splice(s, 1);
+          continue;
+        }
+        const bar = candles[i];
+        const priorFrom = Math.max(sweep.index - look, 0);
+        let structure = sweep.side === "buy" ? -Infinity : Infinity;
+        for (let j = priorFrom; j < sweep.index; j++) {
+          structure = sweep.side === "buy" ? Math.max(structure, candles[j].h) : Math.min(structure, candles[j].l);
+        }
+        if (sweep.mssIndex && i > sweep.mssIndex) {
+          const entry = sweep.entry!;
+          const touched = sweep.side === "buy"
+            ? bar.l <= sweep.zoneHi! && bar.h >= sweep.zoneLo! && bar.c >= entry
+            : bar.h >= sweep.zoneLo! && bar.l <= sweep.zoneHi! && bar.c <= entry;
+          if (touched) {
+            signals[i] = { side: sweep.side, stop: sweep.stop!, target: sweep.target!, reason: `${sweep.side === "buy" ? "SSL" : "BSL"} sweep → ${sweep.side === "buy" ? "bullish" : "bearish"} MSS + displacement → ${sweep.hasFvg ? "FVG" : "order block"} retrace`, ref: entry };
+            sweeps.splice(s, 1);
+          }
+          continue;
+        }
+        const body = Math.abs(bar.c - bar.o);
+        const displacement = body >= atrNow * 0.5 && (sweep.side === "buy" ? bar.c > bar.o : bar.c < bar.o);
+        const mss = sweep.side === "buy" ? bar.c > structure : bar.c < structure;
+        const biasAllows = sweep.bias === "neutral" || (sweep.side === "buy" ? sweep.bias === "bullish" : sweep.bias === "bearish");
+        if (!mss || !displacement || !biasAllows) continue;
+
+        // The displacement candle itself must create a three-candle FVG. If
+        // it does not, use the last opposite candle as a conservative order
+        // block and wait for a retrace; no immediate spike entry is allowed.
+        const fvgLo = sweep.side === "buy" && i >= 2 ? candles[i - 2].h : sweep.side === "sell" && i >= 2 ? candles[i].h : NaN;
+        const fvgHi = sweep.side === "buy" && i >= 2 ? candles[i].l : sweep.side === "sell" && i >= 2 ? candles[i - 2].l : NaN;
+        const hasFvg = Number.isFinite(fvgLo) && Number.isFinite(fvgHi) && fvgHi > fvgLo;
+        const zoneLo = hasFvg ? Math.min(fvgLo, fvgHi) : Math.min(bar.o, bar.c);
+        const zoneHi = hasFvg ? Math.max(fvgLo, fvgHi) : Math.max(bar.o, bar.c);
+        if (!Number.isFinite(zoneLo) || !Number.isFinite(zoneHi) || zoneHi <= zoneLo) continue;
+        const entry = (zoneLo + zoneHi) / 2;
+        const stop = sweep.side === "buy" ? sweep.extreme - atrNow * 0.25 : sweep.extreme + atrNow * 0.25;
+        const risk = Math.abs(entry - stop);
+        if (risk <= 0 || !Number.isFinite(risk)) continue;
+        const { bsl, ssl } = liquidityLevels(candles, sweep.index, look * 2);
+        const liquidityTarget = sweep.side === "buy" ? bsl : ssl;
+        const target = sweep.side === "buy" && liquidityTarget > entry + risk
+          ? liquidityTarget
+          : sweep.side === "sell" && liquidityTarget < entry - risk
+            ? liquidityTarget
+            : sweep.side === "buy" ? entry + risk * p.rr : entry - risk * p.rr;
+        sweep.mssIndex = i;
+        sweep.zoneLo = zoneLo;
+        sweep.zoneHi = zoneHi;
+        sweep.entry = entry;
+        sweep.stop = stop;
+        sweep.target = target;
+        sweep.hasFvg = hasFvg;
       }
     }
     return signals;

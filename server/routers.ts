@@ -35,7 +35,7 @@ import { DirectStoreError } from "./direct/store";
 
 const timeframeSchema = z.enum(["1m", "5m", "15m", "1h"]);
 const clientIdSchema = z.string().regex(/^cli_[a-z0-9_]{8,60}$/, "clientId tidak valid");
-const strategySchema = z.enum(["orderflow", "imbalance", "snr", "emacross", "breakout"]);
+const strategySchema = z.enum(["orderflow", "liquidity", "imbalance", "snr", "emacross", "breakout"]);
 const orderSideSchema = z.enum(["buy", "sell"]);
 const strategyParamsSchema = z.object({
   riskPct: z.number().finite().min(0.1).max(100),

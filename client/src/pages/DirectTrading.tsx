@@ -18,6 +18,7 @@ const TF: { value: Timeframe; label: string }[] = [
 ];
 const STRATEGIES: { value: StrategyId; label: string }[] = [
   { value: "orderflow", label: "Order Flow" },
+  { value: "liquidity", label: "Liquidity Sweep + MSS" },
   { value: "imbalance", label: "Liquidity Imbalance" },
   { value: "snr", label: "SNR Break-Retest" },
   { value: "emacross", label: "EMA Cross" },
@@ -184,7 +185,7 @@ export default function DirectTrading() {
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border border-[var(--hair)] bg-[var(--panel)] px-3 py-2">
         <div>
           <div className="num text-[12px] tracking-[0.18em] text-[var(--amber)]">DIRECT EXCHANGE GATEWAY</div>
-          <div className="label mt-1">Order dieksekusi server langsung ke Bybit — tanpa MT5, tanpa VPS. API key disimpan terenkripsi.</div>
+          <div className="label mt-1">Order dikirim melalui adapter provider yang terhubung. API key disimpan terenkripsi; Live tetap diblokir server secara default.</div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <StatusPill tone={connected ? "live" : "dead"}>{connected ? "exchange connected" : "belum terhubung"}</StatusPill>
