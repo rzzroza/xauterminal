@@ -1,173 +1,96 @@
 # XAU//TERM
 
-Terminal trading **XAU/USD simulasi** dengan market feed publik, chart candlestick, order ticket, manajemen posisi, dan backtest bar-per-bar. Proyek ini dirancang sebagai laboratorium trading dan riset strategi—**bukan broker, bukan akun live, dan tidak mengirim order ke pasar nyata**.
+XAU//TERM adalah terminal riset dan eksekusi broker untuk XAU dan BTC melalui MetaTrader 5. Halaman `/live` tidak lagi membuat saldo, fill, posisi, atau riwayat simulasi: semua eksekusi harus datang dari MT5 bridge yang terhubung ke terminal broker. Halaman `/backtest` tetap menjadi mesin riset deterministik yang terpisah dan tidak pernah menjadi fallback eksekusi.
 
-## Fitur utama
+## Fitur
 
-- **Live Trading Simulator** di `/live`
-  - Quote XAU/USD dengan bid/ask simulasi, spread broker, perubahan 24 jam, dan status feed.
-  - Candlestick 1m, 5m, 15m, dan 1H dengan EMA 9/21, volume, crosshair, serta high/low sesi.
-  - Market order Buy/Sell, lot 0,01–10, estimasi margin, nilai per pergerakan $1, SL/TP, partial close, dan riwayat trade.
-  - Stop-loss/take-profit otomatis berdasarkan bid/ask terbaru.
-  - State akun tersimpan ke local storage dan Trade Vault ketika database tersedia.
+- **MT5 Live Trading** di `/live`: discovery simbol broker, akun Demo/Live, bid/ask dari broker, account equity/margin, posisi, order pre-check di bridge, idempotency client order ID, dan audit status koneksi.
+- **Mode Demo dan Live terpisah**: Demo menjadi default. Live memakai konfirmasi payload di server, nonce sekali pakai, dan kedaluwarsa setelah 90 detik.
+- **Simbol XAU dan BTC**: nama simbol tidak di-hardcode. Broker dapat memakai `XAUUSD`, `XAUUSDm`, `GOLD`, `BTCUSDm`, atau nama lain; daftar diambil dari `symbols_get()`/metadata terminal.
+- **Realtime Backtest** di `/backtest`: playback bar-per-bar, strategi Order Flow, Liquidity Imbalance/FVG, SNR Break-Retest, EMA Cross, dan Price Action Breakout, lengkap dengan equity curve, trade log, parameter risiko, dan penyimpanan run.
 
-- **Realtime Backtest** di `/backtest`
-  - Playback bar-per-bar dengan play/pause, step, reset, shortcut keyboard, dan kecepatan 4×–200×.
-  - Strategi Order Flow, Liquidity Imbalance/FVG, SNR Break-Retest, EMA Cross, dan Price Action Breakout.
-  - Parameter risiko, R:R, lookback, filter volume, ATR stop, EMA, timeframe, saldo, spread, dan komisi.
-  - Equity curve, entry/exit markers, metrik performa, trade log, dan penyimpanan run.
+## Arsitektur MT5
 
-- **Pit Floor UI**
-  - Tema terminal gelap, layout desktop dua kolom, tabel horizontal yang dapat digeser di mobile, dan navigasi `/live` serta `/backtest`.
+Browser hanya memanggil tRPC server. Server menyimpan `MT5_BRIDGE_URL` dan `MT5_BRIDGE_TOKEN`, lalu memanggil bridge dengan header server-side. Bridge berjalan pada mesin yang memiliki terminal MT5 aktif dan login ke broker. Kredensial broker tidak pernah dimasukkan ke browser, database aplikasi, source code, README, atau chat.
 
-## Disclaimer data dan risiko
+Kontrak bridge tersedia di [mt5-bridge/bridge_contract.md](./mt5-bridge/bridge_contract.md). Referensi adapter Python tersedia di [mt5-bridge/example_adapter.py](./mt5-bridge/example_adapter.py), dan panduan operasional ada di [mt5-bridge/README.md](./mt5-bridge/README.md). Skeleton tersebut bukan deployment produksi tanpa TLS/private networking, autentikasi, persistent idempotency store, supervisor, audit log tanpa secret, clock sync, dan kill switch.
 
-Data harga menggunakan kombinasi:
+Alur pertama yang aman adalah login ke terminal MT5 Demo, mengaktifkan Algo Trading, memastikan XAU/BTC terlihat di Market Watch, menjalankan bridge, kemudian memverifikasi discovery, account, posisi, dan satu order Demo minimum. Setelah lifecycle Demo direkonsiliasi di terminal, konfigurasi Live pada terminal/account terpisah. Tanpa bridge yang aktif, `/live` harus tetap read-only dan tidak boleh berpura-pura terhubung.
 
-1. `gold-api.com` untuk spot XAU.
-2. Binance PAXG/USDT untuk tick dan OHLC candle.
+## Data chart dan batasannya
 
-Candle PAXG dikalibrasi ke spot XAU menggunakan rasio server-side. PAXG bukan feed broker XAU/USD, sehingga harga, spread, timestamp, volume, latency, dan hasil backtest dapat berbeda dari broker. Feed publik juga dapat terkena downtime, rate limit, atau keterlambatan. Jangan gunakan output aplikasi ini sebagai nasihat keuangan atau jaminan profit.
+Chart referensi saat ini menggunakan data publik dari `gold-api.com` dan Binance PAXG/USDT. Data itu bukan feed eksekusi broker XAU/USD atau BTC broker. Harga, spread, volume, timestamp, latency, dan hasil backtest dapat berbeda dari terminal MT5. Order hanya memakai metadata dan quote broker yang dikirim bridge; feed publik tidak pernah digunakan untuk mengizinkan order.
+
+Jangan gunakan aplikasi sebagai nasihat keuangan atau jaminan profit. Trading leveraged dapat menyebabkan kerugian besar.
 
 ## Stack
 
-- React 19 + TypeScript + Vite
-- Express + tRPC
-- Drizzle ORM + MySQL/TiDB
-- Tailwind CSS dan komponen UI berbasis Radix
-- Vitest untuk integration/unit test
-- pnpm sebagai package manager
+React 19 + TypeScript + Vite, Express + tRPC, Drizzle ORM + MySQL/TiDB, Tailwind CSS/Radix, Vitest, dan pnpm.
 
-## Menjalankan secara lokal
+## Menjalankan lokal
 
-### Prasyarat
-
-- Node.js 20+
-- pnpm 10+
-- MySQL/TiDB opsional untuk persistence Trade Vault
-
-### Instalasi
+Prasyarat: Node.js 20+, pnpm 10+, dan MySQL/TiDB opsional untuk persistence. Untuk UI dan backtest, jalankan:
 
 ```bash
 pnpm install
 cp .env.example .env
-```
-
-Aplikasi tetap dapat dijalankan tanpa database untuk menguji UI dan mesin simulasi; persistence server-side akan dinonaktifkan dan aplikasi memakai local storage.
-
-### Development
-
-```bash
 pnpm dev
 ```
 
-Default server berjalan di `http://localhost:3000`. Port dapat diubah melalui `PORT`.
-
-### Production
+Default server adalah `http://localhost:3000`. Untuk `/live`, konfigurasi bridge hanya pada server:
 
 ```bash
-pnpm build
-NODE_ENV=production pnpm start
+MT5_BRIDGE_URL=https://mt5-bridge.example.internal
+MT5_BRIDGE_TOKEN=<random-server-side-token>
 ```
 
-### Database
-
-```bash
-pnpm db:push
-# atau gunakan migrasi yang sudah dicheck-in:
-pnpm db:migrate
-```
-
-Jalankan perintah database hanya setelah `DATABASE_URL` diatur ke database yang benar.
+Jangan menaruh password broker pada request aplikasi. Login broker dilakukan hanya pada terminal MT5/bridge host yang dikendalikan pengguna.
 
 ## Environment variables
-
-Nilai rahasia tidak boleh di-commit. Konfigurasi platform biasanya menyediakan variabel berikut melalui environment:
 
 | Variable | Kegunaan | Wajib |
 | --- | --- | --- |
 | `PORT` | Port HTTP server, default `3000` | Tidak |
 | `NODE_ENV` | `development` atau `production` | Tidak |
-| `DATABASE_URL` | MySQL/TiDB untuk Trade Vault | Tidak untuk mode lokal |
-| `MANUS_PROJECT_ID` | Binding project untuk session | Sesuai platform |
-| `MANUS_JWT_SECRET` | Signing session cookie | Sesuai platform |
-| `MANUS_OAUTH_API_URL` | OAuth provider | Sesuai platform |
-| `MANUS_API_URL` | Managed platform API | Fitur platform tertentu |
-| `MANUS_API_KEY` | Server-side API key | Fitur platform tertentu |
-| `OWNER_OPEN_ID` | Identitas owner/admin platform | Opsional |
+| `DATABASE_URL` | MySQL/TiDB untuk persistence | Tidak untuk UI lokal |
+| `MANUS_PROJECT_ID`, `MANUS_JWT_SECRET`, `MANUS_OAUTH_API_URL` | Session/auth platform | Sesuai platform |
+| `MANUS_API_URL`, `MANUS_API_KEY`, `OWNER_OPEN_ID` | Integrasi platform/admin | Opsional |
+| `MT5_BRIDGE_URL` | URL internal/HTTPS bridge MT5 | Wajib untuk `/live` |
+| `MT5_BRIDGE_TOKEN` | Bearer token server-to-bridge | Wajib untuk `/live` |
 
-Jangan menaruh token GitHub, database password, JWT secret, atau API key di source code, README, issue, atau log.
+## API tRPC
+
+Prosedur public meliputi `market.quote`, `market.candles`, dan operasi backtest. Prosedur `trading.status`, `trading.symbols`, `trading.account`, `trading.positions`, `trading.confirmLive`, `trading.placeOrder`, dan `trading.closePosition` membutuhkan user terautentikasi. Order Live diverifikasi server-side terhadap nonce dan payload yang diterbitkan untuk user tersebut; retry dengan nonce sama ditolak.
 
 ## Struktur proyek
 
 ```text
-client/src/
-  pages/LiveTrading.tsx   # simulator trading live
-  pages/Backtest.tsx      # konfigurasi dan playback backtest
-  hooks/useMarket.ts      # polling quote/candle dan client identity
-  hooks/useTerminal.ts    # persistence, trigger, dan account state
-  lib/engine.ts           # indikator, signal builder, simulator, metrics
-  lib/terminal.ts         # domain model dan validasi akun/order
-  components/             # chart, shell, equity curve, UI kit
-server/
-  market.ts               # upstream market data, cache, fallback, rescaling
-  routers.ts              # tRPC API dan validasi input
-  db.ts                   # persistence Trade Vault
-  _core/                  # auth, runtime config, server bootstrap
-  *.test.ts               # integration tests
-scripts/
-  check-engine.ts         # invariant test lintas timeframe dan strategi
-drizzle/
-  schema.ts               # schema database
-  *.sql                   # migrasi database
+client/src/pages/LiveTrading.tsx   # broker-backed MT5 UI, tanpa simulator
+client/src/pages/Backtest.tsx      # playback dan riset backtest
+client/src/hooks/useMarket.ts      # public reference quote/candle
+client/src/lib/engine.ts           # indikator, strategi, dan engine backtest
+server/mt5.ts                      # adapter bridge, schema, timeout, nonce guard
+server/routers.ts                  # tRPC API/auth/rate-limited mutations
+mt5-bridge/                        # contract, reference adapter, operational docs
+server/*.test.ts                   # regression tests
+scripts/check-engine.ts            # invariant engine lintas strategi/timeframe
+drizzle/                           # schema dan migrasi database
 ```
-
-## API ringkas
-
-Endpoint tRPC utama berada di `/api/trpc`:
-
-- `market.quote` — quote XAU/USD ter-cache.
-- `market.candles` — candle tervalidasi untuk timeframe `1m`, `5m`, `15m`, `1h`, dengan limit 60–3.000.
-- `terminal.load` / `terminal.save` — state akun simulasi per `clientId`.
-- `backtest.listRuns` / `backtest.saveRun` / `backtest.deleteRun` — Trade Vault per `clientId`.
-- `GET /api/health` — health check sederhana.
-
-Input server divalidasi dengan Zod. Payload persistence harus berupa JSON valid, ukuran payload dibatasi, timeframe dan strategi dibatasi ke nilai yang didukung, serta `clientId` harus mengikuti format yang dihasilkan aplikasi.
-
-## Mesin trading dan batasan model
-
-- 1 lot XAU/USD dimodelkan sebagai 100 oz.
-- Akun simulator menggunakan leverage 1:100 secara default.
-- Spread broker default adalah $0,20; spread dapat diubah pada backtest.
-- Entry backtest di-arm pada close signal dan diisi pada open candle berikutnya.
-- Gap melalui SL/TP diperlakukan sebagai fill pada harga open yang relevan.
-- Jika SL dan TP tersentuh pada candle yang sama, simulator memilih SL terlebih dahulu sebagai asumsi konservatif.
-- Backtest bersifat deterministik terhadap input candle dan parameter, tetapi hasil market feed dapat berubah ketika data upstream diperbarui.
-- Maksimum history live yang disimpan adalah 200 trade dan maksimum posisi terbuka yang diterima saat hydrate adalah 100.
 
 ## Quality gates
 
-Jalankan seluruh pemeriksaan sebelum commit atau deployment:
-
 ```bash
 pnpm check
-pnpm test
+pnpm test -- --run
 pnpm build
 npx tsx scripts/check-engine.ts
+pnpm exec drizzle-kit check
 ```
-
-`check-engine.ts` menguji seluruh strategi pada timeframe 1m, 5m, 15m, dan 1h, termasuk arah SL/TP, rekonsiliasi balance/equity, jumlah bar, serta validitas P/L.
 
 ## Keamanan dan kontribusi
 
-- Aplikasi hanya menyimpan nilai runtime publik yang memang diizinkan ke browser; secret tetap server-side.
-- State lokal dan remote divalidasi sebelum dipakai dalam kalkulasi akun.
-- Harga order, ukuran lot, SL/TP, metadata backtest, dan JSON persistence divalidasi di domain/API.
-- Endpoint health tidak membuka konfigurasi rahasia.
-- Pull request sebaiknya menyertakan alasan perubahan, langkah reproduksi, test yang dijalankan, dan dampak terhadap simulasi.
+Secrets tetap server-side, response bridge divalidasi Zod, timeout bridge fail-closed, volume/SL/TP dibatasi di API, dan server tidak menganggap simbol broker dari input client valid sebelum discovery/bridge memvalidasinya. Perubahan order harus menyertakan tes untuk mode Demo/Live, stale atau unavailable bridge, idempotency, invalid volume/SL/TP, dan replay nonce.
 
-Maintainer utama: **rzzroza**.
+Maintainer utama: **rzzroza**. Lisensi: MIT, lihat [LICENSE](./LICENSE).
 
-## Lisensi
-
-Proyek ini dirilis di bawah lisensi MIT. Lihat [LICENSE](./LICENSE).
+Referensi MT5 Python: https://www.mql5.com/en/docs/python_metatrader5

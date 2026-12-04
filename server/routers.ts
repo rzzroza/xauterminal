@@ -1,8 +1,9 @@
 import { COOKIE_NAME } from "@shared/const";
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
-import { publicProcedure, router } from "./_core/trpc";
+import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import {
   deleteBacktestRun,
   getTerminalState,
@@ -11,10 +12,12 @@ import {
   saveTerminalState,
 } from "./db";
 import { getCandles, getQuote, isTimeframe } from "./market";
+import { closeMt5Position, consumeLiveConfirmation, discoverMt5Symbols, getMt5Account, getMt5Positions, getMt5Status, issueLiveConfirmation, Mt5BridgeError, mt5ModeSchema, placeMt5Order } from "./mt5";
 
 const timeframeSchema = z.enum(["1m", "5m", "15m", "1h"]);
 const clientIdSchema = z.string().regex(/^cli_[a-z0-9_]{8,60}$/, "clientId tidak valid");
 const strategySchema = z.enum(["orderflow", "imbalance", "snr", "emacross", "breakout"]);
+const orderSideSchema = z.enum(["buy", "sell"]);
 const jsonText = (max: number) =>
   z.string().max(max).refine(value => {
     try {
@@ -57,6 +60,97 @@ export const appRouter = router({
         const interval = isTimeframe(input.interval) ? input.interval : "5m";
         const series = await getCandles(interval, input.limit);
         return series;
+      }),
+  }),
+
+  trading: router({
+    status: protectedProcedure.input(z.object({ mode: mt5ModeSchema })).query(async ({ input }) => {
+      try {
+        return await getMt5Status(input.mode);
+      } catch (error) {
+        if (error instanceof Mt5BridgeError) throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
+        throw error;
+      }
+    }),
+    symbols: protectedProcedure.query(async () => {
+      try {
+        return await discoverMt5Symbols();
+      } catch (error) {
+        if (error instanceof Mt5BridgeError) throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
+        throw error;
+      }
+    }),
+    account: protectedProcedure.input(z.object({ mode: mt5ModeSchema })).query(async ({ input }) => {
+      try {
+        return await getMt5Account(input.mode);
+      } catch (error) {
+        if (error instanceof Mt5BridgeError) throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
+        throw error;
+      }
+    }),
+    positions: protectedProcedure.input(z.object({ mode: mt5ModeSchema })).query(async ({ input }) => {
+      try {
+        return await getMt5Positions(input.mode);
+      } catch (error) {
+        if (error instanceof Mt5BridgeError) throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
+        throw error;
+      }
+    }),
+    confirmLive: protectedProcedure
+      .input(z.object({
+        mode: z.literal("live"),
+        symbol: z.string().min(1).max(64),
+        side: orderSideSchema,
+        volume: z.number().finite().positive().max(1_000),
+        sl: z.number().finite().positive().nullable(),
+        tp: z.number().finite().positive().nullable(),
+      }))
+      .mutation(({ ctx, input }) => issueLiveConfirmation(ctx.user.openId, input)),
+    placeOrder: protectedProcedure
+      .input(z.object({
+        mode: mt5ModeSchema,
+        symbol: z.string().min(1).max(64),
+        side: orderSideSchema,
+        volume: z.number().finite().positive().max(1_000),
+        sl: z.number().finite().positive().nullable(),
+        tp: z.number().finite().positive().nullable(),
+        clientOrderId: z.string().regex(/^xauterm_[a-z0-9_-]{12,80}$/),
+        liveConfirmation: z.string().min(32).max(128).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const confirmationValid = input.mode === "demo" || (
+          input.liveConfirmation !== undefined &&
+          consumeLiveConfirmation(ctx.user.openId, input.liveConfirmation, {
+            mode: input.mode,
+            symbol: input.symbol,
+            side: input.side,
+            volume: input.volume,
+            sl: input.sl,
+            tp: input.tp,
+          })
+        );
+        if (!confirmationValid) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Konfirmasi mode Live diperlukan sebelum order." });
+        }
+        try {
+          return await placeMt5Order(input);
+        } catch (error) {
+          if (error instanceof Mt5BridgeError) throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
+          throw error;
+        }
+      }),
+    closePosition: protectedProcedure
+      .input(z.object({ mode: mt5ModeSchema, ticket: z.string().min(1).max(80), volume: z.number().finite().positive(), liveConfirmation: z.string().min(32).max(128).optional() }))
+      .mutation(async ({ input }) => {
+        if (input.mode === "live") {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Konfirmasi mode Live diperlukan sebelum close." });
+        }
+        try {
+          return await closeMt5Position(input.mode, input.ticket, input.volume, input.liveConfirmation);
+        } catch (error) {
+          if (error instanceof Mt5BridgeError) throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
+          throw error;
+        }
       }),
   }),
 
