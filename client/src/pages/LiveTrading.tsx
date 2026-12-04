@@ -6,7 +6,7 @@ import { EmptyRow, Panel, Segmented, StatCell, StatusPill } from "@/components/u
 import { useCandles, useQuote } from "@/hooks/useMarket";
 import { trpc } from "@/lib/trpc";
 import { fmtMoney, fmtPrice, fmtTime } from "@/lib/format";
-import type { Side, Timeframe } from "@/lib/engine";
+import { DEFAULT_PARAMS, type BacktestConfig, type Side, type StrategyId, type Timeframe } from "@/lib/engine";
 
 const TF: { value: Timeframe; label: string }[] = [
   { value: "1m", label: "1m" },
@@ -34,6 +34,14 @@ export default function LiveTrading() {
   const [tp, setTp] = useState("");
   const [selectedSymbol, setSelectedSymbol] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const [autoConfig] = useState<BacktestConfig | null>(() => {
+    try {
+      const raw = localStorage.getItem("xauterm.autotrade.config");
+      return raw ? (JSON.parse(raw) as BacktestConfig) : null;
+    } catch {
+      return null;
+    }
+  });
 
   const me = trpc.auth.me.useQuery();
   const symbolsQuery = trpc.trading.symbols.useQuery(undefined, { enabled: !!me.data, refetchInterval: 10_000, retry: false });
@@ -57,6 +65,15 @@ export default function LiveTrading() {
       void accountQuery.refetch();
       void positionsQuery.refetch();
     },
+  });
+  const autoStatus = trpc.autoTrade.status.useQuery(undefined, { enabled: !!me.data, refetchInterval: 3_000 });
+  const startAuto = trpc.autoTrade.startDemo.useMutation({
+    onSuccess: () => { toast.success("Auto-trade Demo aktif"); void autoStatus.refetch(); },
+    onError: error => toast.error("Auto-trade tidak dimulai", { description: error.message }),
+  });
+  const stopAuto = trpc.autoTrade.stop.useMutation({
+    onSuccess: () => void autoStatus.refetch(),
+    onError: error => toast.error("Auto-trade tidak dapat dihentikan", { description: error.message }),
   });
 
   const execute = async () => {
@@ -85,6 +102,20 @@ export default function LiveTrading() {
   const bridgeError = symbolsQuery.error?.message ?? statusQuery.error?.message;
   const account = accountQuery.data;
   const positions = positionsQuery.data ?? [];
+  const activeAuto = autoStatus.data?.find(item => item.symbol === activeSymbol && item.timeframe === timeframe);
+  const startConfiguredAutoTrade = () => {
+    if (!activeSymbol) return toast.error("Pilih simbol broker terlebih dahulu.");
+    const config = autoConfig ?? { strategy: "orderflow" as StrategyId, params: DEFAULT_PARAMS, interval: timeframe, bars: 240, balance: account?.balance ?? 10_000, spread: 0, commissionPerLot: 0 };
+    startAuto.mutate({
+      symbol: activeSymbol,
+      timeframe,
+      strategy: { ...config, interval: timeframe, bars: Math.min(3_000, Math.max(60, config.bars)) },
+      maxSpread: Math.max(0, (symbol?.ask ?? 0) - (symbol?.bid ?? 0)) * 2 || 1,
+      maxPositions: 1,
+      dailyLossPct: 3,
+      candleLimit: Math.min(2_000, Math.max(60, config.bars)),
+    });
+  };
 
   return (
     <TerminalShell>
@@ -133,6 +164,18 @@ export default function LiveTrading() {
           <Panel title="Akun MT5" meta={account ? `${account.server} · ${account.login}` : mode.toUpperCase()}>
             <div className="grid grid-cols-2"><StatCell label="Balance" value={account ? fmtMoney(account.balance) : "—"} /><StatCell label="Equity" value={account ? fmtMoney(account.equity) : "—"} /><StatCell label="Margin" value={account ? fmtMoney(account.margin) : "—"} /><StatCell label="Free margin" value={account ? fmtMoney(account.freeMargin) : "—"} /></div>
             {account && <div className="border-t border-[var(--hair)] px-3 py-2 label">Leverage 1:{account.leverage} · {account.tradeAllowed ? "trade enabled" : "trade disabled"}</div>}
+          </Panel>
+
+          <Panel title="Auto-trade dari Backtest" meta={autoConfig ? `${autoConfig.strategy} · ${autoConfig.interval}` : "belum ada konfigurasi"}>
+            <div className="space-y-2 p-3">
+              <p className="label leading-relaxed">Demo-only fail-closed. Strategi dan parameter diambil dari tombol “Gunakan di Live” pada Backtest; candle dan quote tetap berasal dari bridge MT5.</p>
+              {activeAuto && <div className="border-l-2 border-[var(--amber)] bg-[var(--amber-soft)] px-2 py-1.5 text-[11px]">{activeAuto.state.toUpperCase()} · {activeAuto.lastReason ?? "menunggu poll"}</div>}
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" className="btn-amber py-2 disabled:opacity-40" disabled={!me.data || !activeSymbol || startAuto.isPending || (activeAuto?.state === "running")} onClick={startConfiguredAutoTrade}>Mulai Demo</button>
+                <button type="button" className="btn-ghost py-2 disabled:opacity-40" disabled={!activeAuto || stopAuto.isPending} onClick={() => activeAuto && stopAuto.mutate({ id: activeAuto.id })}>Stop / kill switch</button>
+              </div>
+              {mode === "live" && <p className="text-[10px] text-[var(--down)]">Auto-trade Live sengaja ditolak sampai flow arm Live selesai dan diverifikasi. Order Live manual tetap memakai nonce konfirmasi.</p>}
+            </div>
           </Panel>
 
           <Panel title="Akun & simbol" meta="broker discovery" bracket>

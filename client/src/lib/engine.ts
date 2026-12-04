@@ -236,11 +236,11 @@ export function pivots(candles: Candle[], k = 2) {
 
 /* ----------------------------- simulation ----------------------------- */
 
-type Signal = { side: Side; stop: number; target: number; reason: string; ref: number } | null;
+export type StrategySignal = { side: Side; stop: number; target: number; reason: string; ref: number };
 
-function buildSignals(candles: Candle[], cfg: BacktestConfig): Signal[] {
+export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (StrategySignal | null)[] {
   const n = candles.length;
-  const signals = new Array<Signal>(n).fill(null);
+  const signals = new Array<StrategySignal | null>(n).fill(null);
   const p = cfg.params;
   const atrSeries = atr(candles, 14);
   const closes = candles.map(c => c.c);
@@ -442,7 +442,7 @@ function buildSignals(candles: Candle[], cfg: BacktestConfig): Signal[] {
 export function simulate(candles: Candle[], config: BacktestConfig): BacktestResult {
   const startedAt = Date.now();
   const n = candles.length;
-  const signals = buildSignals(candles, config);
+  const signals = buildStrategySignals(candles, config);
   const spread = Math.max(0, config.spread);
   const commission = Math.max(0, config.commissionPerLot);
 

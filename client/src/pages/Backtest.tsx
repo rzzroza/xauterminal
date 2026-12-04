@@ -541,14 +541,26 @@ export default function Backtest() {
                   title="Equity curve"
                   meta={`${fmtMoney(view.metrics.finalEquity)} dari ${fmtMoney(result.config.balance)}`}
                   action={
-                    <button
-                      type="button"
-                      onClick={save}
-                      disabled={saving || saveRun.isPending}
-                      className="btn-ghost px-2 py-1 disabled:opacity-40"
-                    >
-                      {saving ? "Menyimpan…" : "Simpan ke vault"}
-                    </button>
+                    <div className="flex flex-wrap justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          localStorage.setItem("xauterm.autotrade.config", JSON.stringify(result.config));
+                          window.location.assign("/live");
+                        }}
+                        className="btn-amber px-2 py-1"
+                      >
+                        Gunakan di Live
+                      </button>
+                      <button
+                        type="button"
+                        onClick={save}
+                        disabled={saving || saveRun.isPending}
+                        className="btn-ghost px-2 py-1 disabled:opacity-40"
+                      >
+                        {saving ? "Menyimpan…" : "Simpan ke vault"}
+                      </button>
+                    </div>
                   }
                 >
                   <div className="p-2">

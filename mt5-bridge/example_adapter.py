@@ -71,6 +71,7 @@ def symbols():
             "assetClass": "xau" if ("XAU" in item.name.upper() or "GOLD" in (item.description or "").upper()) else "btc",
             "description": item.description or "",
             "digits": info.digits,
+            "contractSize": float(info.trade_contract_size or 0),
             "volumeMin": info.volume_min,
             "volumeMax": info.volume_max,
             "volumeStep": info.volume_step,

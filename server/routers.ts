@@ -13,11 +13,30 @@ import {
 } from "./db";
 import { getCandles, getQuote, isTimeframe } from "./market";
 import { closeMt5Position, consumeLiveConfirmation, discoverMt5Symbols, getMt5Account, getMt5Positions, getMt5Status, issueLiveConfirmation, Mt5BridgeError, mt5ModeSchema, placeMt5Order } from "./mt5";
+import { AutoTradeError, getAutoTradeStatusForUser, startAutoTrade, stopAutoTradeForUser } from "./autoTrade";
 
 const timeframeSchema = z.enum(["1m", "5m", "15m", "1h"]);
 const clientIdSchema = z.string().regex(/^cli_[a-z0-9_]{8,60}$/, "clientId tidak valid");
 const strategySchema = z.enum(["orderflow", "imbalance", "snr", "emacross", "breakout"]);
 const orderSideSchema = z.enum(["buy", "sell"]);
+const strategyParamsSchema = z.object({
+  riskPct: z.number().finite().min(0.1).max(100),
+  rr: z.number().finite().min(0.5).max(20),
+  fastEma: z.number().int().min(2).max(400),
+  slowEma: z.number().int().min(3).max(400),
+  lookback: z.number().int().min(3).max(240),
+  volMult: z.number().finite().min(0.2).max(10),
+  atrMult: z.number().finite().min(0.2).max(10),
+});
+const autoTradeStrategySchema = z.object({
+  strategy: strategySchema,
+  params: strategyParamsSchema,
+  interval: timeframeSchema,
+  bars: z.number().int().min(60).max(3_000),
+  balance: z.number().finite().positive(),
+  spread: z.number().finite().nonnegative(),
+  commissionPerLot: z.number().finite().nonnegative(),
+});
 const jsonText = (max: number) =>
   z.string().max(max).refine(value => {
     try {
@@ -151,6 +170,35 @@ export const appRouter = router({
           if (error instanceof Mt5BridgeError) throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
           throw error;
         }
+      }),
+  }),
+
+  autoTrade: router({
+    status: protectedProcedure.query(({ ctx }) => getAutoTradeStatusForUser(ctx.user.openId)),
+    startDemo: protectedProcedure
+      .input(z.object({
+        symbol: z.string().min(1).max(64),
+        timeframe: timeframeSchema,
+        strategy: autoTradeStrategySchema,
+        maxSpread: z.number().finite().nonnegative().max(1_000),
+        maxPositions: z.number().int().min(1).max(20),
+        dailyLossPct: z.number().finite().min(0).max(100),
+        candleLimit: z.number().int().min(60).max(2_000).optional(),
+      }))
+      .mutation(({ ctx, input }) => {
+        try {
+          return startAutoTrade({ ...input, mode: "demo", ownerId: ctx.user.openId, id: `auto_${ctx.user.openId}_${input.symbol}_${input.timeframe}_${input.strategy.strategy}` });
+        } catch (error) {
+          if (error instanceof AutoTradeError) throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
+          throw error;
+        }
+      }),
+    stop: protectedProcedure
+      .input(z.object({ id: z.string().min(1).max(160) }))
+      .mutation(({ ctx, input }) => {
+        const result = stopAutoTradeForUser(input.id, ctx.user.openId);
+        if (!result) throw new TRPCError({ code: "NOT_FOUND", message: "Konfigurasi auto-trade tidak ditemukan." });
+        return result;
       }),
   }),
 

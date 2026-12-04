@@ -254,7 +254,29 @@ Jika salah satu langkah gagal, jangan pindah ke Live. Perbaiki bridge atau konfi
 
 ---
 
-## 8. Mengaktifkan Live dengan aman
+## 8. Menjalankan auto-trade dari strategi Backtest
+
+Auto-trade mengambil konfigurasi strategi dari `/backtest`, tetapi tidak mengambil data eksekusi dari feed publik. Jalankan backtest, pilih strategi dan parameter, lalu tekan **Gunakan di Live**. Di `/live`, pilih simbol exact hasil discovery broker, pastikan mode `Demo`, dan tekan **Mulai Demo**. Worker akan mengabaikan candle forming terakhir, memeriksa quote stale, trade permission, spread, posisi maksimum, daily loss lock, metadata contract size/volume, lalu mengirim order dengan `clientOrderId` deterministic.
+
+Worker hanya boleh dijalankan pada satu proses persisten yang terhubung ke bridge. Gunakan environment berikut pada VM/server worker, bukan Vercel serverless:
+
+```env
+AUTO_TRADE_WORKER_ENABLED=true
+AUTO_TRADE_PERSISTENT_RUNTIME=true
+AUTO_TRADE_POLL_MS=15000
+```
+
+`AUTO_TRADE_PERSISTENT_RUNTIME=true` adalah guard tambahan agar worker tidak aktif tanpa sengaja pada runtime request-based. Konfigurasi worker saat ini berada di registry proses; setelah restart, konfigurasi harus dimulai ulang dari `/live` dan posisi pada broker harus direkonsiliasi sebelum melanjutkan. Jangan menganggap browser tertutup sebagai penghentian worker; gunakan tombol **Stop / kill switch** atau hentikan proses worker. Untuk produksi multi-instance, tambahkan persistence/lease database dan idempotency store bridge sebelum scale-out.
+
+Daily loss `0` berarti disabled; gunakan nilai positif untuk lock berbasis equity awal hari. Jika bridge/network error terjadi, worker tetap running dan mencoba poll berikutnya; error konfigurasi/risk tetap ditampilkan pada status dan harus ditangani sebelum melanjutkan.
+
+Auto-trade Live sengaja fail-closed pada implementasi ini. Tombol order Live manual tetap memakai nonce confirmation, tetapi worker tidak akan mengirim order Live. Jangan mengubah guard ini hanya untuk “mencoba”; implementasikan arm berbasis nonce yang terikat konfigurasi penuh, expiry pendek, audit log, dan konfirmasi eksplisit terlebih dahulu.
+
+Vercel dapat dipakai untuk web/API jika seluruh endpoint bridge dapat dijangkau, tetapi jangan menyalakan worker auto-trade di Vercel tanpa bukti runtime persisten dan single-instance lease. Rekomendasi: deploy web/API di Vercel dan jalankan worker/bridge pada VM atau service persisten yang dipantau.
+
+---
+
+## 9. Mengaktifkan Live dengan aman
 
 Live tidak boleh diaktifkan hanya karena UI bisa dibuka. Sebelum memakai akun Live:
 
