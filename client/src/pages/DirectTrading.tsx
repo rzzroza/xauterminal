@@ -6,6 +6,9 @@ import { trpc } from "@/lib/trpc";
 import { fmtMoney, fmtPrice, fmtTime } from "@/lib/format";
 import {
   DEFAULT_PARAMS,
+  isStrategyId,
+  normalizeParams,
+  STRATEGIES,
   type StrategyId,
   type StrategyParams,
   type Timeframe,
@@ -17,21 +20,12 @@ const TF: { value: Timeframe; label: string }[] = [
   { value: "15m", label: "15m" },
   { value: "1h", label: "1H" },
 ];
-const STRATEGIES: { value: StrategyId; label: string }[] = [
-  { value: "orderflow", label: "Order Flow" },
-  { value: "liquidity", label: "Liquidity Sweep + MSS" },
-  { value: "imbalance", label: "Liquidity Imbalance" },
-  { value: "snr", label: "SNR Break-Retest" },
-  { value: "emacross", label: "EMA Cross" },
-  { value: "breakout", label: "Price Action Breakout" },
-];
-
 const th = "label whitespace-nowrap px-3 py-2 text-left font-normal";
 const td = "num whitespace-nowrap px-3 py-2 text-[11px]";
 const HANDOFF_KEY = "xauterm.autotrade.config";
 
 function isStrategy(value: unknown): value is StrategyId {
-  return STRATEGIES.some(item => item.value === value);
+  return isStrategyId(value);
 }
 
 function isTimeframe(value: unknown): value is Timeframe {
@@ -57,13 +51,11 @@ function readHandoff(): {
       !parsed.params
     )
       return null;
-    const params = { ...DEFAULT_PARAMS, ...parsed.params };
-    const numeric = Object.values(params).every(
-      value => typeof value === "number" && Number.isFinite(value)
-    );
-    return numeric
-      ? { strategy: parsed.strategy, timeframe: parsed.interval, params }
-      : null;
+    return {
+      strategy: parsed.strategy,
+      timeframe: parsed.interval,
+      params: normalizeParams({ ...DEFAULT_PARAMS, ...parsed.params }),
+    };
   } catch {
     return null;
   }
@@ -506,8 +498,8 @@ export default function DirectTrading() {
                     }
                   >
                     {STRATEGIES.map(item => (
-                      <option key={item.value} value={item.value}>
-                        {item.label}
+                      <option key={item.id} value={item.id}>
+                        {item.name}
                       </option>
                     ))}
                   </select>

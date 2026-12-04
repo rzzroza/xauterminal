@@ -1,6 +1,7 @@
 import { COOKIE_NAME } from "@shared/const";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
+import { DEFAULT_PARAMS, STRATEGY_IDS } from "../client/src/lib/engine";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { deleteBacktestRun, listBacktestRuns, saveBacktestRun } from "./db";
@@ -23,14 +24,7 @@ const timeframeSchema = z.enum(["1m", "5m", "15m", "1h"]);
 const clientIdSchema = z
   .string()
   .regex(/^cli_[a-z0-9_]{8,60}$/, "clientId tidak valid");
-const strategySchema = z.enum([
-  "orderflow",
-  "liquidity",
-  "imbalance",
-  "snr",
-  "emacross",
-  "breakout",
-]);
+const strategySchema = z.enum(STRATEGY_IDS);
 const strategyParamsSchema = z.object({
   riskPct: z.number().finite().min(0.1).max(100),
   rr: z.number().finite().min(0.5).max(20),
@@ -39,6 +33,132 @@ const strategyParamsSchema = z.object({
   lookback: z.number().int().min(3).max(240),
   volMult: z.number().finite().min(0.2).max(10),
   atrMult: z.number().finite().min(0.2).max(10),
+  scalpFast: z
+    .number()
+    .int()
+    .min(2)
+    .max(50)
+    .default(DEFAULT_PARAMS.scalpFast),
+  scalpSlow: z
+    .number()
+    .int()
+    .min(3)
+    .max(100)
+    .default(DEFAULT_PARAMS.scalpSlow),
+  stochPeriod: z
+    .number()
+    .int()
+    .min(2)
+    .max(100)
+    .default(DEFAULT_PARAMS.stochPeriod),
+  stochSmooth: z
+    .number()
+    .int()
+    .min(1)
+    .max(20)
+    .default(DEFAULT_PARAMS.stochSmooth),
+  stochLow: z
+    .number()
+    .finite()
+    .min(1)
+    .max(49)
+    .default(DEFAULT_PARAMS.stochLow),
+  stochHigh: z
+    .number()
+    .finite()
+    .min(51)
+    .max(99)
+    .default(DEFAULT_PARAMS.stochHigh),
+  bbPeriod: z
+    .number()
+    .int()
+    .min(5)
+    .max(100)
+    .default(DEFAULT_PARAMS.bbPeriod),
+  bbStd: z
+    .number()
+    .finite()
+    .min(0.5)
+    .max(5)
+    .default(DEFAULT_PARAMS.bbStd),
+  rsiPeriod: z
+    .number()
+    .int()
+    .min(2)
+    .max(100)
+    .default(DEFAULT_PARAMS.rsiPeriod),
+  rsiLow: z
+    .number()
+    .finite()
+    .min(1)
+    .max(49)
+    .default(DEFAULT_PARAMS.rsiLow),
+  rsiHigh: z
+    .number()
+    .finite()
+    .min(51)
+    .max(99)
+    .default(DEFAULT_PARAMS.rsiHigh),
+  adxPeriod: z
+    .number()
+    .int()
+    .min(2)
+    .max(100)
+    .default(DEFAULT_PARAMS.adxPeriod),
+  adxMin: z
+    .number()
+    .finite()
+    .min(5)
+    .max(60)
+    .default(DEFAULT_PARAMS.adxMin),
+  trendFast: z
+    .number()
+    .int()
+    .min(5)
+    .max(200)
+    .default(DEFAULT_PARAMS.trendFast),
+  trendSlow: z
+    .number()
+    .int()
+    .min(20)
+    .max(400)
+    .default(DEFAULT_PARAMS.trendSlow),
+  macdFast: z
+    .number()
+    .int()
+    .min(2)
+    .max(100)
+    .default(DEFAULT_PARAMS.macdFast),
+  macdSlow: z
+    .number()
+    .int()
+    .min(3)
+    .max(200)
+    .default(DEFAULT_PARAMS.macdSlow),
+  macdSignal: z
+    .number()
+    .int()
+    .min(2)
+    .max(100)
+    .default(DEFAULT_PARAMS.macdSignal),
+  fibLow: z
+    .number()
+    .finite()
+    .min(0.1)
+    .max(0.9)
+    .default(DEFAULT_PARAMS.fibLow),
+  fibHigh: z
+    .number()
+    .finite()
+    .min(0.1)
+    .max(0.95)
+    .default(DEFAULT_PARAMS.fibHigh),
+  newsAtrMult: z
+    .number()
+    .finite()
+    .min(0)
+    .max(10)
+    .default(DEFAULT_PARAMS.newsAtrMult),
 });
 const autoTradeStrategySchema = z.object({
   strategy: strategySchema,

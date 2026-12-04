@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { ENV } from "../_core/env";
 import {
   buildStrategySignals,
+  isStrategyId,
+  normalizeParams,
   type BacktestConfig,
   type StrategySignal,
   type Timeframe,
@@ -303,9 +305,25 @@ export async function getAutoTradeStatus(userId: string) {
 }
 
 function configToBacktest(config: DirectAutoConfig): BacktestConfig {
+  if (!isStrategyId(config.strategy))
+    throw new DirectTradeError(
+      "Strategi auto-trade tidak dikenal; perbaiki konfigurasi.",
+      "INVALID_CONFIG"
+    );
+  let params: BacktestConfig["params"];
+  try {
+    params = normalizeParams(
+      JSON.parse(config.params) as Partial<BacktestConfig["params"]>
+    );
+  } catch {
+    throw new DirectTradeError(
+      "Parameter auto-trade rusak; perbaiki konfigurasi.",
+      "INVALID_CONFIG"
+    );
+  }
   return {
-    strategy: config.strategy as BacktestConfig["strategy"],
-    params: JSON.parse(config.params) as BacktestConfig["params"],
+    strategy: config.strategy,
+    params,
     interval: config.timeframe as Timeframe,
     bars: config.bars,
     balance: config.balance,

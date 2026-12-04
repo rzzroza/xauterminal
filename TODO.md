@@ -26,3 +26,7 @@
 - [x] **Trade Vault (persistensi)**
   - Riwayat order/posisi/akun tersimpan per perangkat (MySQL + cache lokal) dan pulih setelah refresh.
   - Hasil backtest dapat disimpan, dibuka kembali (metrik + equity curve tersimpan), diterapkan ulang konfigurasinya, atau dihapus.
+
+- [x] **Katalog strategi diperluas menjadi 15 strategi**
+  - Tambah Scalping EMA 5/13 + Stochastic, Order Block, Bollinger + RSI Mean Reversion, Breakout Momentum + Volume, Trend Pullback EMA 50/200, Reversal Candle di S/R, MACD Momentum + Filter HTF, Fibonacci Confluence, dan Top-Down Multi-Timeframe.
+  - Parameter per strategi, normalisasi data/parameter, fail-closed untuk ID strategi tak dikenal, filter sesi, proksi spike berita, dan test regresi tersedia di `docs/strategies.md` dan `server/strategies.test.ts`.

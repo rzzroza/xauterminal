@@ -16,9 +16,15 @@ import { trpc } from "@/lib/trpc";
 import {
   computeMetrics,
   DEFAULT_PARAMS,
+  isStrategyId,
+  normalizeParams,
+  PARAM_DEFS,
+  PARAM_KEYS,
   simulate,
   STRATEGIES,
+  STRATEGY_PARAM_KEYS,
   type BacktestResult,
+  type ParamKey,
   type StrategyId,
   type StrategyParams,
   type Timeframe,
@@ -48,12 +54,16 @@ const BAR_OPTIONS = [
 /** Candles visible in the chart at once — keeps candles readable on any run length. */
 const WINDOW = 240;
 
-type ParamKey = keyof StrategyParams;
 type ParamText = Record<ParamKey, string>;
 
 const initialText = (): ParamText =>
   Object.fromEntries(
     Object.entries(DEFAULT_PARAMS).map(([k, v]) => [k, String(v)])
+  ) as ParamText;
+
+const toParamText = (params: StrategyParams): ParamText =>
+  Object.fromEntries(
+    PARAM_KEYS.map(key => [key, String(params[key])])
   ) as ParamText;
 
 const num = (raw: string, fallback: number) => {
@@ -115,20 +125,15 @@ export default function Backtest() {
   const [saving, setSaving] = useState(false);
   const [openRun, setOpenRun] = useState<number | null>(null);
 
-  const params: StrategyParams = useMemo(
-    () => ({
-      riskPct: clamp(num(paramText.riskPct, 1), 0.1, 100),
-      rr: clamp(num(paramText.rr, 2), 0.5, 20),
-      fastEma: Math.round(clamp(num(paramText.fastEma, 9), 2, 400)),
-      slowEma: Math.round(clamp(num(paramText.slowEma, 21), 3, 400)),
-      lookback: Math.round(clamp(num(paramText.lookback, 20), 3, 240)),
-      volMult: clamp(num(paramText.volMult, 1.4), 0.2, 10),
-      atrMult: clamp(num(paramText.atrMult, 1.5), 0.2, 10),
-    }),
-    [paramText]
-  );
+  const params: StrategyParams = useMemo(() => {
+    const raw: Partial<StrategyParams> = {};
+    for (const key of PARAM_KEYS)
+      raw[key] = num(paramText[key], DEFAULT_PARAMS[key]);
+    return normalizeParams(raw);
+  }, [paramText]);
 
-  const meta = STRATEGIES.find(s => s.id === strategy)!;
+  const meta =
+    STRATEGIES.find(s => s.id === strategy) ?? STRATEGIES[0];
   const deferredCursor = useDeferredValue(cursor);
 
   const runsQuery = trpc.backtest.listRuns.useQuery(
@@ -167,8 +172,10 @@ export default function Backtest() {
         spread: Math.max(0, num(spreadInput, 0.3)),
         commissionPerLot: Math.max(0, num(commissionInput, 0)),
       });
+      if (res.bars.length === 0)
+        throw new Error("Data candle tidak valid setelah pembersihan.");
       setResult(res);
-      setCursor(Math.min(60, res.bars.length - 1));
+      setCursor(Math.max(0, Math.min(60, res.bars.length - 1)));
       setRunning(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Gagal menjalankan simulasi.");
@@ -338,19 +345,17 @@ export default function Backtest() {
     params: string;
   }) => {
     try {
-      const saved = JSON.parse(runRow.params) as StrategyParams;
-      setStrategy(runRow.strategy as StrategyId);
-      setTimeframe(runRow.timeframe as Timeframe);
+      const saved = normalizeParams(
+        JSON.parse(runRow.params) as Partial<StrategyParams>
+      );
+      setStrategy(isStrategyId(runRow.strategy) ? runRow.strategy : "orderflow");
+      setTimeframe(
+        TF.some(item => item.value === runRow.timeframe)
+          ? (runRow.timeframe as Timeframe)
+          : "15m"
+      );
       setBarCount(String(runRow.bars));
-      setParamText({
-        riskPct: String(saved.riskPct),
-        rr: String(saved.rr),
-        fastEma: String(saved.fastEma),
-        slowEma: String(saved.slowEma),
-        lookback: String(saved.lookback),
-        volMult: String(saved.volMult),
-        atrMult: String(saved.atrMult),
-      });
+      setParamText(toParamText(saved));
       toast("Konfigurasi diterapkan", {
         description: "Tekan jalankan untuk simulasi ulang.",
       });
@@ -375,7 +380,7 @@ export default function Backtest() {
         {/* ---------------- config rail ---------------- */}
         <div className="flex min-w-0 flex-col gap-3">
           <Panel title="Strategi" meta={meta.tagline} bracket>
-            <div className="scroll-thin flex max-h-64 flex-col overflow-y-auto lg:max-h-none">
+            <div className="scroll-thin flex max-h-72 flex-col overflow-y-auto lg:max-h-[520px]">
               {STRATEGIES.map(s => {
                 const active = s.id === strategy;
                 return (
@@ -415,50 +420,35 @@ export default function Backtest() {
           <Panel title="Parameter" meta="risiko & strategi">
             <div className="grid grid-cols-2 gap-2.5 p-3">
               <TextField
-                label="Risiko / trade"
+                label={PARAM_DEFS.riskPct.label}
                 value={paramText.riskPct}
-                hint="%"
+                hint={PARAM_DEFS.riskPct.hint}
                 onChange={v => setParamText(p => ({ ...p, riskPct: v }))}
               />
               <TextField
-                label="Risk : Reward"
+                label={PARAM_DEFS.rr.label}
                 value={paramText.rr}
-                hint="R"
+                hint={PARAM_DEFS.rr.hint}
                 onChange={v => setParamText(p => ({ ...p, rr: v }))}
               />
-              <TextField
-                label="Lookback"
-                value={paramText.lookback}
-                hint="bar"
-                onChange={v => setParamText(p => ({ ...p, lookback: v }))}
-              />
-              <TextField
-                label="Filter volume"
-                value={paramText.volMult}
-                hint="×"
-                onChange={v => setParamText(p => ({ ...p, volMult: v }))}
-              />
-              <TextField
-                label="ATR stop"
-                value={paramText.atrMult}
-                hint="×ATR"
-                onChange={v => setParamText(p => ({ ...p, atrMult: v }))}
-              />
+              {STRATEGY_PARAM_KEYS[strategy]
+                .filter(key => key !== "riskPct" && key !== "rr")
+                .map(key => (
+                  <TextField
+                    key={key}
+                    label={PARAM_DEFS[key].label}
+                    value={paramText[key]}
+                    hint={PARAM_DEFS[key].hint}
+                    onChange={v =>
+                      setParamText(p => ({ ...p, [key]: v }))
+                    }
+                  />
+                ))}
               <TextField
                 label="Spread"
                 value={spreadInput}
                 hint="$"
                 onChange={setSpreadInput}
-              />
-              <TextField
-                label="EMA cepat"
-                value={paramText.fastEma}
-                onChange={v => setParamText(p => ({ ...p, fastEma: v }))}
-              />
-              <TextField
-                label="EMA lambat"
-                value={paramText.slowEma}
-                onChange={v => setParamText(p => ({ ...p, slowEma: v }))}
               />
               <TextField
                 label="Saldo awal"
@@ -472,6 +462,12 @@ export default function Backtest() {
                 hint="$"
                 onChange={setCommissionInput}
               />
+              <p className="col-span-2 text-[9px] leading-relaxed text-[var(--muted-foreground)]">
+                Parameter mengikuti strategi terpilih. Filter spike berita
+                adalah proksi volatilitas (range candle vs ATR), bukan kalender
+                ekonomi; hindari rilis high-impact secara manual. Backtest
+                memakai SL/TP tetap, trailing stop belum dimodelkan.
+              </p>
             </div>
           </Panel>
 

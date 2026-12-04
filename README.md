@@ -7,7 +7,7 @@ XAU//TERM adalah aplikasi web mobile-first untuk backtest strategi dan auto-trad
 
 ## Status implementasi
 
-Backtest tersedia untuk strategi Liquidity Sweep + MSS/Order Flow dan strategi lain yang tercantum di UI. Direct trading menggunakan adapter MEXC Futures server-side dengan signing HMAC-SHA256, discovery kontrak, candle, quote, akun, posisi, market order, reduce-only close, SL/TP, idempotency `externalOid`, validasi precision, batas notional, audit log, lease tick, dan kill switch.
+Backtest tersedia untuk 15 strategi: Order Flow, Liquidity Sweep + MSS, Liquidity Imbalance/FVG, SNR, EMA Cross, Price Action Breakout, Scalping EMA 5/13 + Stochastic, Order Block, Bollinger + RSI Mean Reversion, Breakout Momentum + Volume, Trend Pullback EMA 50/200, Reversal Candle di S/R, MACD Momentum + Filter HTF, Fibonacci Confluence, dan Top-Down Multi-Timeframe. Detail konsep, parameter, dan batasannya ada di [`docs/strategies.md`](docs/strategies.md). Direct trading menggunakan adapter MEXC Futures server-side dengan signing HMAC-SHA256, discovery kontrak, candle, quote, akun, posisi, market order, reduce-only close, SL/TP, idempotency `externalOid`, validasi precision, batas notional, audit log, lease tick, dan kill switch.
 
 Direct trading hanya memiliki satu mode: **Live**. Tidak ada mode Demo, paper trading, atau tombol buy/sell manual. Order hanya dapat dikirim oleh worker auto-trade server-side pada candle tertutup setelah START, dan tetap diblokir kecuali `DIRECT_LIVE_ENABLED=true`. Kode belum boleh dianggap live-ready hanya karena build lulus: validasi end-to-end harus dilakukan dengan akun MEXC yang aman, permission yang benar, serta rekonsiliasi posisi dan order.
 
@@ -100,4 +100,5 @@ server/direct/store.ts                 # encrypted credentials dan audit storage
 server/routers.ts                      # protected tRPC procedures
 drizzle/schema.ts                      # tipe schema runtime
 docs/mexc-research.md                  # sumber resmi dan fakta API yang diverifikasi
+docs/strategies.md                     # katalog 15 strategi, parameter, pengaman
 ```
