@@ -46,6 +46,11 @@ export default function Home() {
         <Panel title="WORKSPACES" meta="mobile ready"><div className="grid gap-px bg-[var(--hair)] sm:grid-cols-3">{modules.map(({ href, code, title, text, icon: Icon }) => <Link key={href} href={href} className="group min-h-40 bg-[var(--panel)] p-4 transition-colors hover:bg-[var(--amber-soft)] focus-visible:bg-[var(--amber-soft)]"><div className="mb-7 flex items-center justify-between text-[var(--muted-foreground)]"><span className="num text-[10px]">{code}</span><Icon aria-hidden="true" size={17} /></div><div className="flex items-end justify-between gap-2"><div><h2 className="label text-[var(--foreground)]">{title}</h2><p className="mt-1 text-xs leading-relaxed text-[var(--muted-foreground)]">{text}</p></div><ArrowUpRight aria-hidden="true" size={16} className="shrink-0 text-[var(--amber)] transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" /></div></Link>)}</div></Panel>
         <Panel title="SYSTEM STATUS" meta="safe defaults"><div className="px-3"><ServiceRow icon={Database} label="Market feed" detail="Binance PAXG + spot reference" state={quote ? "ready" : "degraded"} /><ServiceRow icon={ShieldCheck} label="Risk gate" detail="Live auto-trade tetap guarded" state="guarded" /><ServiceRow icon={Radio} label="Session" detail={authLoading ? "checking auth…" : isAuthenticated ? "authenticated" : "guest mode"} state={authLoading ? "degraded" : "ready"} /></div><div className="border-t border-[var(--hair)] px-3 py-3 text-[11px] leading-relaxed text-[var(--muted-foreground)]">Tidak ada credential atau data akun yang ditampilkan di dashboard publik. Hubungkan provider hanya dari modul trading dan gunakan Demo terlebih dahulu.</div></Panel>
       </div>
+      <Panel title="URUTAN PENGGUNAAN" meta="mulai dari sini" className="mt-4">
+        <div className="grid gap-px bg-[var(--hair)] sm:grid-cols-4">
+          {["1 · Masuk aplikasi dari tombol header", "2 · Uji strategi di Backtest", "3 · Live: buka terminal resmi Valetax", "4 · Direct: hubungkan API exchange"].map(step => <div key={step} className="bg-[var(--panel)] p-3 text-[11px] leading-relaxed text-[var(--muted-foreground)]">{step}</div>)}
+        </div>
+      </Panel>
       </main>
     </TerminalShell>
   );
