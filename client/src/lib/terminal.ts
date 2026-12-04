@@ -43,6 +43,43 @@ export const DEFAULT_ACCOUNT: Account = {
   history: [],
 };
 
+function finitePositive(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+/** Runtime guard for local/remote JSON before it reaches account calculations. */
+export function isAccount(value: unknown): value is Account {
+  if (!value || typeof value !== "object") return false;
+  const account = value as Partial<Account>;
+  if (!finitePositive(account.balance) || !finitePositive(account.initialBalance) || !finitePositive(account.leverage)) return false;
+  if (!Array.isArray(account.positions) || !Array.isArray(account.history)) return false;
+  if (account.positions.length > 100 || account.history.length > 200) return false;
+  return account.positions.every(pos => {
+    if (!pos || typeof pos !== "object") return false;
+    const p = pos as Position;
+    return (
+      typeof p.id === "string" && p.id.length > 0 &&
+      (p.side === "buy" || p.side === "sell") &&
+      finitePositive(p.lots) && p.lots <= 10 &&
+      finitePositive(p.entry) &&
+      (p.sl === null || finitePositive(p.sl)) &&
+      (p.tp === null || finitePositive(p.tp)) &&
+      Number.isFinite(p.openedAt)
+    );
+  }) && account.history.every(trade => {
+    if (!trade || typeof trade !== "object") return false;
+    const t = trade as ClosedTrade;
+    return (
+      typeof t.id === "string" && t.id.length > 0 &&
+      (t.side === "buy" || t.side === "sell") &&
+      finitePositive(t.lots) && t.lots <= 10 &&
+      finitePositive(t.entry) && finitePositive(t.exit) && Number.isFinite(t.pnl) &&
+      (t.reason === "MANUAL" || t.reason === "SL" || t.reason === "TP") &&
+      Number.isFinite(t.openedAt) && Number.isFinite(t.closedAt)
+    );
+  });
+}
+
 export type Snapshot = {
   balance: number;
   equity: number;
@@ -66,9 +103,10 @@ export function positionMargin(pos: Position, price: number, leverage: number): 
 
 /** `price` may be null while the feed is reconnecting — positions then mark at entry. */
 export function snapshot(account: Account, price: number | null): Snapshot {
-  const mark = (p: Position) => (price && Number.isFinite(price) && price > 0 ? price : p.entry);
+  const leverage = finitePositive(account.leverage) ? account.leverage : 1;
+  const mark = (p: Position) => (finitePositive(price) ? price : p.entry);
   const floating = account.positions.reduce((s, p) => s + floatingPnl(p, mark(p)), 0);
-  const margin = account.positions.reduce((s, p) => s + positionMargin(p, mark(p), account.leverage), 0);
+  const margin = account.positions.reduce((s, p) => s + positionMargin(p, mark(p), leverage), 0);
   const equity = account.balance + floating;
   const realized = account.history.reduce((s, t) => s + t.pnl, 0);
   return {
@@ -98,6 +136,7 @@ export function openPosition(
   account: Account,
   req: OpenRequest
 ): { ok: true; account: Account; position: Position } | { ok: false; error: string } {
+  if (req.side !== "buy" && req.side !== "sell") return { ok: false, error: "Sisi order tidak valid." };
   const lots = Math.round(req.lots * 100) / 100;
   if (!Number.isFinite(lots) || lots < 0.01 || lots > 10) return { ok: false, error: "Lot harus antara 0,01 dan 10,00." };
   const price = req.price;
@@ -140,8 +179,11 @@ export function closePosition(
 ): { ok: true; account: Account; closed: ClosedTrade | null } | { ok: false; error: string } {
   const pos = account.positions.find(p => p.id === id);
   if (!pos) return { ok: false, error: "Posisi tidak ditemukan." };
-  const closeLots = lots === "all" ? pos.lots : Math.min(pos.lots, Math.round(lots * 100) / 100);
-  if (!Number.isFinite(closeLots) || closeLots < 0.01) return { ok: false, error: "Volume penutupan minimal 0,01 lot." };
+  if (!finitePositive(price)) return { ok: false, error: "Harga exit tidak valid." };
+  const closeLots = lots === "all" ? pos.lots : Math.round(lots * 100) / 100;
+  if (!Number.isFinite(closeLots) || closeLots < 0.01 || closeLots > pos.lots) {
+    return { ok: false, error: "Volume penutupan harus antara 0,01 dan lot posisi." };
+  }
 
   const dir = pos.side === "buy" ? 1 : -1;
   const pnl = (price - pos.entry) * dir * closeLots * CONTRACT;
@@ -177,7 +219,13 @@ export function closePosition(
   };
 }
 
-export function modifyPosition(account: Account, id: string, sl: number | null, tp: number | null): Account {
+export function modifyPosition(account: Account, id: string, sl: number | null, tp: number | null, marketPrice?: number | null): Account {
+  const pos = account.positions.find(p => p.id === id);
+  if (!pos) return account;
+  const mark = finitePositive(marketPrice) ? marketPrice : pos.entry;
+  const validSl = sl === null || (finitePositive(sl) && (pos.side === "buy" ? sl < mark : sl > mark));
+  const validTp = tp === null || (finitePositive(tp) && (pos.side === "buy" ? tp > mark : tp < mark));
+  if (!validSl || !validTp) return account;
   return {
     ...account,
     positions: account.positions.map(p => (p.id === id ? { ...p, sl, tp } : p)),
@@ -186,6 +234,7 @@ export function modifyPosition(account: Account, id: string, sl: number | null, 
 
 /** Auto-close positions whose SL/TP the live price has crossed. */
 export function applyTriggers(account: Account, bid: number, ask: number): { account: Account; hits: ClosedTrade[] } {
+  if (!finitePositive(bid) || !finitePositive(ask)) return { account, hits: [] };
   let next = account;
   const hits: ClosedTrade[] = [];
   for (const pos of [...account.positions]) {
@@ -198,7 +247,9 @@ export function applyTriggers(account: Account, bid: number, ask: number): { acc
       ? pos.side === "buy"
         ? Math.min(exitPrice, pos.sl as number)
         : Math.max(exitPrice, pos.sl as number)
-      : (pos.tp as number);
+      : pos.side === "buy"
+        ? Math.max(exitPrice, pos.tp as number)
+        : Math.min(exitPrice, pos.tp as number);
     const result = closePosition(next, pos.id, "all", fill, slHit ? "SL" : "TP");
     if (result.ok) {
       next = result.account;

@@ -253,32 +253,61 @@ export type CandleSeries = {
 };
 
 const candleCache = new Map<string, { at: number; series: CandleSeries }>();
+const candleInflight = new Map<string, Promise<CandleSeries>>();
+const MAX_CANDLE_CACHE_ENTRIES = 24;
+
+function normalizedCandleLimit(limit: number) {
+  return Math.min(3000, Math.max(60, Math.ceil(limit / 100) * 100));
+}
 
 export async function getCandles(interval: Timeframe, limit: number): Promise<CandleSeries> {
-  const key = `${interval}:${Math.min(Math.max(limit, 60), 3000)}`;
+  const requested = Math.min(Math.max(Math.round(limit), 60), 3000);
+  const cacheLimit = normalizedCandleLimit(requested);
+  const key = `${interval}:${cacheLimit}`;
   const hit = candleCache.get(key);
-  if (hit && Date.now() - hit.at < CANDLE_TTL) return hit.series;
+  if (hit && Date.now() - hit.at < CANDLE_TTL) {
+    return { ...hit.series, candles: hit.series.candles.slice(-requested) };
+  }
+  const existing = candleInflight.get(key);
+  if (existing) {
+    const series = await existing;
+    return { ...series, candles: series.candles.slice(-requested) };
+  }
 
-  const [raw, quote] = await Promise.all([loadRawCandles(interval, limit), getQuote().catch(() => null)]);
-  const ratio = quote ? quote.ratio : 1;
-  const scale = (n: number) => round2(n * ratio);
-  const candles = raw.map(c => ({
-    t: c.t,
-    o: scale(c.o),
-    h: scale(c.h),
-    l: scale(c.l),
-    c: scale(c.c),
-    v: Math.round(c.v * 100) / 100,
-  }));
-  const series: CandleSeries = {
-    interval,
-    candles,
-    ratio: round6(ratio),
-    source: "Binance PAXG/USDT → XAU/USD",
-    fetchedAt: Date.now(),
-  };
-  candleCache.set(key, { at: Date.now(), series });
-  return series;
+  const load = (async () => {
+    const [raw, quote] = await Promise.all([loadRawCandles(interval, cacheLimit), getQuote().catch(() => null)]);
+    const ratio = quote ? quote.ratio : 1;
+    const scale = (n: number) => round2(n * ratio);
+    const candles = raw.map(c => ({
+      t: c.t,
+      o: scale(c.o),
+      h: scale(c.h),
+      l: scale(c.l),
+      c: scale(c.c),
+      v: Math.round(c.v * 100) / 100,
+    }));
+    const series: CandleSeries = {
+      interval,
+      candles,
+      ratio: round6(ratio),
+      source: "Binance PAXG/USDT → XAU/USD",
+      fetchedAt: Date.now(),
+    };
+    candleCache.set(key, { at: Date.now(), series });
+    while (candleCache.size > MAX_CANDLE_CACHE_ENTRIES) {
+      const oldest = [...candleCache.entries()].sort((a, b) => a[1].at - b[1].at)[0]?.[0];
+      if (!oldest) break;
+      candleCache.delete(oldest);
+    }
+    return series;
+  })();
+  candleInflight.set(key, load);
+  try {
+    const series = await load;
+    return { ...series, candles: series.candles.slice(-requested) };
+  } finally {
+    candleInflight.delete(key);
+  }
 }
 
 /** Last price only — used by the chart to keep the forming candle fresh. */

@@ -104,8 +104,8 @@ export default function CandleChart({
     const padBottom = 22;
     const padTop = 10;
     const volH = showVolume ? Math.max(46, size.h * 0.16) : 0;
-    const plotW = size.w - padRight;
-    const priceH = size.h - padBottom - padTop - volH;
+    const plotW = Math.max(1, size.w - padRight);
+    const priceH = Math.max(1, size.h - padBottom - padTop - volH);
     const n = candles.length;
 
     if (n === 0) {

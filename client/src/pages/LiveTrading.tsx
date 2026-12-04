@@ -35,10 +35,10 @@ export default function LiveTrading() {
   const [editSl, setEditSl] = useState("");
   const [editTp, setEditTp] = useState("");
 
-  const { quote, flash, isLoading: quoteLoading } = useQuote();
+  const { quote, flash, isLoading: quoteLoading, isStale: quoteStale } = useQuote();
   const { candles: rawCandles, isLoading: candleLoading, isError: candleError } = useCandles(timeframe, 320);
   const { account, savedAt, lastHit, clearLastHit, open, close, modify, reset, vaultError } =
-    useTerminalAccount(quote?.bid ?? null, quote?.ask ?? null);
+    useTerminalAccount(quote?.bid ?? null, quote?.ask ?? null, !!quote && !quoteStale);
 
   const candles = useMemo(
     () => withLivePrice(rawCandles, quote?.price, intervalMs[timeframe]),
@@ -75,8 +75,8 @@ export default function LiveTrading() {
   }, [lastHit]);
 
   const submit = () => {
-    if (!quote) {
-      setFormError("Feed harga belum siap.");
+    if (!quote || quoteStale) {
+      setFormError("Feed harga stale atau degraded. Order dinonaktifkan sampai quote live kembali.");
       return;
     }
     const res = open({
@@ -187,7 +187,7 @@ export default function LiveTrading() {
                   const live = quote?.price ?? pos.entry;
                   const pnl = (live - pos.entry) * (pos.side === "buy" ? 1 : -1) * pos.lots * CONTRACT;
                   const isEditing = editing === pos.id;
-                  const closePx = quote ? (pos.side === "buy" ? quote.bid : quote.ask) : pos.entry;
+                  const closePx = quote && !quoteStale ? (pos.side === "buy" ? quote.bid : quote.ask) : pos.entry;
                   const half = Math.max(0.01, Math.round((pos.lots / 2) * 100) / 100);
                   return (
                     <Fragment key={pos.id}>
@@ -227,6 +227,7 @@ export default function LiveTrading() {
                               <button
                                 type="button"
                                 title={`Tutup ${fmtLots(half)} lot`}
+                                disabled={!quote || quoteStale}
                                 onClick={() => {
                                   const res = close(pos.id, half, closePx);
                                   if (res.ok) toast(`Tutup sebagian · ${fmtLots(half)} lot`);
@@ -239,6 +240,7 @@ export default function LiveTrading() {
                             )}
                             <button
                               type="button"
+                              disabled={!quote || quoteStale}
                               onClick={() => {
                                 const res = close(pos.id, "all", closePx);
                                 if (res.ok) toast(`Posisi ditutup · ${pos.side.toUpperCase()} ${fmtLots(pos.lots)} lot`);
@@ -266,6 +268,7 @@ export default function LiveTrading() {
                               <button
                                 type="button"
                                 className="btn-amber px-3 py-2"
+                                disabled={!quote || quoteStale}
                                 onClick={() => {
                                   const sl = parseNum(editSl);
                                   const tp = parseNum(editTp);
@@ -277,8 +280,8 @@ export default function LiveTrading() {
                                     toast.error("SL SELL harus di atas harga pasar.");
                                     return;
                                   }
-                                  if (!quote) {
-                                    toast.error("Feed harga belum tersedia.");
+                                  if (!quote || quoteStale) {
+                                    toast.error("Feed harga stale atau degraded.");
                                     return;
                                   }
                                   if (tp !== null && pos.side === "buy" && tp <= quote.price) {
@@ -533,7 +536,7 @@ export default function LiveTrading() {
               </div>
 
               {formError && (
-                <p className="mb-2 border-l-2 border-[var(--down)] bg-[var(--down-soft)] px-2 py-1.5 text-[11px] text-[var(--down)]">
+                <p role="alert" className="mb-2 border-l-2 border-[var(--down)] bg-[var(--down-soft)] px-2 py-1.5 text-[11px] text-[var(--down)]">
                   {formError}
                 </p>
               )}
@@ -541,7 +544,7 @@ export default function LiveTrading() {
               <button
                 type="button"
                 onClick={submit}
-                disabled={!quote}
+                disabled={!quote || quoteStale}
                 className="btn-amber w-full py-2.5 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {side === "buy" ? "Buy" : "Sell"} {fmtLots(lotsNum)} lot @ {fmtPrice(execPrice)}

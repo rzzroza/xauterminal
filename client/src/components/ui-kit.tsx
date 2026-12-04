@@ -117,7 +117,7 @@ export function Toggle({
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className="group inline-flex items-center gap-2"
+      className="group inline-flex min-h-11 min-w-11 items-center gap-2"
     >
       <span
         className={`relative h-[14px] w-[26px] border transition-colors ${

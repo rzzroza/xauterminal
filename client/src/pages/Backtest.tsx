@@ -129,7 +129,8 @@ export default function Backtest() {
     setError(null);
     setRunning(false);
     try {
-      const data = await utils.market.candles.fetch({ interval: timeframe, limit: Number(barCount) || 1500 });
+      const requestedBars = Math.round(clamp(num(barCount, 1500), 60, 3000));
+      const data = await utils.market.candles.fetch({ interval: timeframe, limit: requestedBars });
       if (!data?.candles?.length) throw new Error("Feed mengembalikan data kosong.");
       const res = simulate(data.candles, {
         strategy,
@@ -191,10 +192,10 @@ export default function Backtest() {
         } else {
           setRunning(r => !r);
         }
-      } else if (e.key === "ArrowRight") {
+      } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
         e.preventDefault();
         setRunning(false);
-        setCursor(c => Math.min(result.bars.length - 1, c + 1));
+        setCursor(c => e.key === "ArrowRight" ? Math.min(result.bars.length - 1, c + 1) : Math.max(0, c - 1));
       } else if (e.key.toLowerCase() === "r") {
         setRunning(false);
         setCursor(0);
@@ -385,7 +386,7 @@ export default function Backtest() {
                 {loading ? "Mengambil data…" : result ? "Jalankan ulang" : "Muat data & jalankan"}
               </button>
               {error && (
-                <p className="border-l-2 border-[var(--down)] bg-[var(--down-soft)] px-2 py-1.5 text-[11px] text-[var(--down)]">
+                <p role="alert" className="border-l-2 border-[var(--down)] bg-[var(--down-soft)] px-2 py-1.5 text-[11px] text-[var(--down)]">
                   {error}
                 </p>
               )}

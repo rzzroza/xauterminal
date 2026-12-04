@@ -192,26 +192,26 @@ export function sma(values: number[], period: number): number[] {
 
 export function atr(candles: Candle[], period = 14): number[] {
   const out = new Array<number>(candles.length).fill(NaN);
+  if (period <= 0 || candles.length <= period) return out;
   let prev = NaN;
   for (let i = 1; i < candles.length; i++) {
     const c = candles[i];
     const p = candles[i - 1];
     const tr = Math.max(c.h - c.l, Math.abs(c.h - p.c), Math.abs(c.l - p.c));
-    if (i < period) {
-      out[i] = i === period - 1 ? tr : NaN;
-      if (i === period - 1) {
-        let sum = 0;
-        for (let j = 1; j <= period; j++) {
-          const cc = candles[j];
-          const pp = candles[j - 1];
-          sum += Math.max(cc.h - cc.l, Math.abs(cc.h - pp.c), Math.abs(cc.l - pp.c));
-        }
-        out[i] = sum / period;
+    if (i < period) continue;
+    if (i === period) {
+      let sum = 0;
+      for (let j = 1; j <= period; j++) {
+        const cc = candles[j];
+        const pp = candles[j - 1];
+        sum += Math.max(cc.h - cc.l, Math.abs(cc.h - pp.c), Math.abs(cc.l - pp.c));
       }
+      prev = sum / period;
+      out[i] = prev;
       continue;
     }
-    prev = Number.isFinite(out[i - 1]) ? out[i - 1] : tr;
     out[i] = (prev * (period - 1) + tr) / period;
+    prev = out[i];
   }
   return out;
 }

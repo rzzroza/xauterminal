@@ -13,7 +13,17 @@ import {
 import { getCandles, getQuote, isTimeframe } from "./market";
 
 const timeframeSchema = z.enum(["1m", "5m", "15m", "1h"]);
-const clientIdSchema = z.string().min(8).max(64);
+const clientIdSchema = z.string().regex(/^cli_[a-z0-9_]{8,60}$/, "clientId tidak valid");
+const strategySchema = z.enum(["orderflow", "imbalance", "snr", "emacross", "breakout"]);
+const jsonText = (max: number) =>
+  z.string().max(max).refine(value => {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed !== null && typeof parsed === "object";
+    } catch {
+      return false;
+    }
+  }, "payload JSON tidak valid");
 
 export const appRouter = router({
   system: systemRouter,
@@ -69,7 +79,7 @@ export const appRouter = router({
       .input(
         z.object({
           clientId: clientIdSchema,
-          state: z.string().max(400_000),
+          state: jsonText(400_000),
         })
       )
       .mutation(async ({ input }) => {
@@ -83,16 +93,16 @@ export const appRouter = router({
       .input(
         z.object({
           clientId: clientIdSchema,
-          strategy: z.string().min(1).max(48),
+          strategy: strategySchema,
           strategyLabel: z.string().min(1).max(96),
-          timeframe: z.string().min(1).max(8),
-          bars: z.number().int().min(0).max(100_000),
-          params: z.string().max(20_000),
-          metrics: z.string().max(40_000),
-          trades: z.string().max(300_000),
-          equity: z.string().max(200_000),
-          netProfit: z.number().int(),
-          winRate: z.number().int().min(0).max(100),
+          timeframe: timeframeSchema,
+          bars: z.number().int().min(60).max(3_000),
+          params: jsonText(20_000),
+          metrics: jsonText(40_000),
+          trades: jsonText(300_000),
+          equity: jsonText(200_000),
+          netProfit: z.number().finite().int(),
+          winRate: z.number().finite().int().min(0).max(100),
         })
       )
       .mutation(async ({ input }) => {

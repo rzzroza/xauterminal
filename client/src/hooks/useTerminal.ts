@@ -5,6 +5,7 @@ import {
   applyTriggers,
   closePosition,
   DEFAULT_ACCOUNT,
+  isAccount,
   modifyPosition,
   openPosition,
   type Account,
@@ -21,14 +22,14 @@ function readLocal(): LocalBlob | null {
     const raw = localStorage.getItem(LS_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as LocalBlob;
-    if (!parsed?.state || typeof parsed.state.balance !== "number") return null;
+    if (!parsed?.state || !isAccount(parsed.state) || !Number.isFinite(parsed.savedAt)) return null;
     return parsed;
   } catch {
     return null;
   }
 }
 
-export function useTerminalAccount(bid: number | null, ask: number | null) {
+export function useTerminalAccount(bid: number | null, ask: number | null, marketFresh = true) {
   const clientId = useClientId();
   const [account, setAccountState] = useState<Account>(() => readLocal()?.state ?? DEFAULT_ACCOUNT);
   const accountRef = useRef<Account>(account);
@@ -36,6 +37,9 @@ export function useTerminalAccount(bid: number | null, ask: number | null) {
   const [lastHit, setLastHit] = useState<ClosedTrade | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const skipSave = useRef(true);
+  const pendingSave = useRef<{ at: number; state: Account } | null>(null);
+  const saveBusy = useRef(false);
+  const flushSaveRef = useRef<() => void>(() => undefined);
 
   /** Single commit path keeps state and the synchronous ref in lock-step. */
   const commit = useCallback((next: Account) => {
@@ -48,12 +52,33 @@ export function useTerminalAccount(bid: number | null, ask: number | null) {
     { refetchOnWindowFocus: false, retry: 1, staleTime: Infinity }
   );
   const saveMutation = trpc.terminal.save.useMutation();
+  const flushSave = useCallback(() => {
+    if (saveBusy.current || !pendingSave.current) return;
+    const next = pendingSave.current;
+    pendingSave.current = null;
+    saveBusy.current = true;
+    saveMutation.mutate(
+      { clientId, state: JSON.stringify(next.state) },
+      {
+        onSuccess: () => {
+          saveBusy.current = false;
+          if (!pendingSave.current || pendingSave.current.at <= next.at) setSavedAt(next.at);
+          flushSaveRef.current();
+        },
+        onError: () => {
+          saveBusy.current = false;
+          flushSaveRef.current();
+        },
+      }
+    );
+  }, [clientId, saveMutation]);
+  flushSaveRef.current = flushSave;
 
   // hydrate from the vault once, preferring the freshest copy
   useEffect(() => {
     if (hydrated || !remote.isFetched) return;
     const local = readLocal();
-    const remoteState = remote.data?.state as Account | undefined;
+    const remoteState = isAccount(remote.data?.state) ? remote.data.state : undefined;
     const remoteAt = remote.data?.updatedAt ?? 0;
     // MySQL timestamps have second precision — treat the same second as remote-newer.
     if (remoteState && typeof remoteState.balance === "number" && (!local || remoteAt + 999 >= local.savedAt)) {
@@ -82,16 +107,14 @@ export function useTerminalAccount(bid: number | null, ask: number | null) {
     } catch {
       /* ignore */
     }
-    const timer = setTimeout(() => {
-      saveMutation.mutate({ clientId, state: JSON.stringify(account) }, { onSuccess: () => setSavedAt(at) });
-    }, 700);
+    pendingSave.current = { at, state: account };
+    const timer = setTimeout(flushSave, 700);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [account, hydrated, clientId]);
+  }, [account, hydrated, clientId, flushSave]);
 
   // stop-loss / take-profit execution against the live price
   useEffect(() => {
-    if (bid === null || ask === null) return;
+    if (!marketFresh || bid === null || ask === null) return;
     const current = accountRef.current;
     if (current.positions.length === 0) return;
     const result = applyTriggers(current, bid, ask);
@@ -100,7 +123,7 @@ export function useTerminalAccount(bid: number | null, ask: number | null) {
       setLastHit(result.hits[result.hits.length - 1]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bid, ask, commit]);
+  }, [bid, ask, commit, marketFresh]);
 
   const open = useCallback(
     (req: OpenRequest) => {
@@ -124,9 +147,9 @@ export function useTerminalAccount(bid: number | null, ask: number | null) {
 
   const modify = useCallback(
     (id: string, sl: number | null, tp: number | null) => {
-      commit(modifyPosition(accountRef.current, id, sl, tp));
+      commit(modifyPosition(accountRef.current, id, sl, tp, bid !== null && ask !== null ? (bid + ask) / 2 : null));
     },
-    [commit]
+    [ask, bid, commit]
   );
 
   const reset = useCallback(

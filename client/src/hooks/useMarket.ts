@@ -34,6 +34,7 @@ export function useQuote() {
   const prevPrice = useRef<number | null>(null);
 
   const quote = (query.data as Quote | null | undefined) ?? null;
+  const isStale = !last || query.isError || last.source !== "live" || Date.now() - last.updatedAt > 15_000;
 
   useEffect(() => {
     if (!quote) return;
@@ -52,6 +53,7 @@ export function useQuote() {
     flash,
     isLoading: query.isLoading,
     isError: query.isError || (!last && !query.isLoading),
+    isStale,
     refetch: query.refetch,
   };
 }
@@ -113,12 +115,13 @@ export function useClientId() {
     const key = "xauterm.clientId";
     try {
       const existing = localStorage.getItem(key);
-      if (existing && existing.length >= 8) return existing;
-      const id = `cli_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+      if (existing && /^cli_[a-z0-9]{8,48}$/.test(existing)) return existing;
+      const random = globalThis.crypto?.randomUUID?.().replaceAll("-", "") ?? `${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+      const id = `cli_${random.slice(0, 48)}`;
       localStorage.setItem(key, id);
       return id;
     } catch {
-      return `cli_fallback0001`;
+      return `cli_session_${Math.random().toString(36).slice(2, 14)}${Date.now().toString(36)}`;
     }
   }, []);
 }
