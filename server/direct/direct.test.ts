@@ -47,7 +47,7 @@ describe("direct exchange secrets", () => {
 
   it("fails closed when the encryption key is missing", () => {
     vi.stubEnv("EXCHANGE_ENCRYPTION_KEY", "");
-    expect(() => sealSecret("x", "aad")).toThrow(/EXCHANGE_ENCRYPTION_KEY/);
+    expect(() => sealSecret("x", "aad")).toThrow(/penyimpanan aman/i);
   });
 });
 

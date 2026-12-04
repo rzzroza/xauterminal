@@ -23,7 +23,7 @@ async function requireDb() {
   const db = await getDb();
   if (!db) {
     throw new DirectStoreError(
-      "Database belum dikonfigurasi; direct trading membutuhkan DATABASE_URL.",
+      "Penyimpanan akun belum tersedia; direct trading tidak dapat dijalankan.",
       "DATABASE_REQUIRED"
     );
   }

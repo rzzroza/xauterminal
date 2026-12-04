@@ -37,7 +37,6 @@ export type Quote = {
   ratio: number;
   updatedAt: number;
   source: "live" | "degraded";
-  sources: { spot: string; ticks: string };
 };
 
 export type Timeframe = "1m" | "5m" | "15m" | "1h";
@@ -64,7 +63,7 @@ async function fetchJson<T>(url: string, timeout = 7_000): Promise<T> {
       signal: controller.signal,
       headers: { "User-Agent": UA, Accept: "application/json" },
     });
-    if (!res.ok) throw new Error(`${url} -> HTTP ${res.status}`);
+    if (!res.ok) throw new Error("Market provider unavailable");
     return (await res.json()) as T;
   } finally {
     clearTimeout(timer);
@@ -103,7 +102,7 @@ type GoldApi = { price: number; updatedAt: string };
 const loadSpot = cached(SPOT_TTL, async () => {
   const data = await fetchJson<GoldApi>("https://api.gold-api.com/price/XAU");
   if (!data?.price || !Number.isFinite(data.price))
-    throw new Error("gold-api: bad payload");
+    throw new Error("Market payload invalid");
   return {
     price: data.price,
     updatedAt: new Date(data.updatedAt).getTime() || Date.now(),
@@ -179,7 +178,6 @@ export async function getQuote(): Promise<Quote> {
       ratio: 1,
       updatedAt: Date.now(),
       source: "degraded",
-      sources: { spot: "gold-api.com", ticks: "tidak tersedia" },
     };
   }
   const ratio = spot ? spot.price / ticker.last : 1;
@@ -206,12 +204,6 @@ export async function getQuote(): Promise<Quote> {
     ratio: round6(ratio),
     updatedAt: Date.now(),
     source: spot ? "live" : "degraded",
-    sources: {
-      spot: spot ? "gold-api.com" : "fallback: Binance PAXG",
-      ticks: ticker.host.includes("vision")
-        ? "Binance data-api"
-        : "Binance api",
-    },
   };
 }
 

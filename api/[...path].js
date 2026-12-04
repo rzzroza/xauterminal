@@ -34,7 +34,19 @@ import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 
 // drizzle/schema.ts
-import { bigint, double, index, int, mediumtext, mysqlEnum, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+import {
+  bigint,
+  double,
+  index,
+  int,
+  mediumtext,
+  mysqlEnum,
+  mysqlTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  varchar
+} from "drizzle-orm/mysql-core";
 var users = mysqlTable("users", {
   /**
    * Surrogate primary key. Auto-incremented numeric value managed by the database.
@@ -79,7 +91,9 @@ var backtestRuns = mysqlTable(
     winRate: int("winRate").notNull().default(0),
     createdAt: timestamp("createdAt").defaultNow().notNull()
   },
-  (table) => [index("backtest_runs_client_idx").on(table.clientId, table.createdAt)]
+  (table) => [
+    index("backtest_runs_client_idx").on(table.clientId, table.createdAt)
+  ]
 );
 var exchangeAccounts = mysqlTable(
   "exchange_accounts",
@@ -87,7 +101,7 @@ var exchangeAccounts = mysqlTable(
     id: int("id").autoincrement().primaryKey(),
     userId: varchar("userId", { length: 64 }).notNull(),
     exchange: varchar("exchange", { length: 32 }).notNull().default("mexc"),
-    environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
+    environment: mysqlEnum("environment", ["live"]).notNull(),
     label: varchar("label", { length: 96 }).notNull(),
     apiKeySealed: text("apiKeySealed").notNull(),
     apiSecretSealed: text("apiSecretSealed").notNull(),
@@ -95,7 +109,13 @@ var exchangeAccounts = mysqlTable(
     createdAt: timestamp("createdAt").defaultNow().notNull(),
     updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull()
   },
-  (table) => [uniqueIndex("exchange_accounts_user_env_idx").on(table.userId, table.exchange, table.environment)]
+  (table) => [
+    uniqueIndex("exchange_accounts_user_env_idx").on(
+      table.userId,
+      table.exchange,
+      table.environment
+    )
+  ]
 );
 var directAutoConfigs = mysqlTable(
   "direct_auto_configs",
@@ -103,7 +123,7 @@ var directAutoConfigs = mysqlTable(
     id: varchar("id", { length: 80 }).primaryKey(),
     userId: varchar("userId", { length: 64 }).notNull(),
     exchange: varchar("exchange", { length: 32 }).notNull().default("mexc"),
-    environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
+    environment: mysqlEnum("environment", ["live"]).notNull(),
     symbol: varchar("symbol", { length: 32 }).notNull(),
     timeframe: varchar("timeframe", { length: 8 }).notNull(),
     strategy: varchar("strategy", { length: 32 }).notNull(),
@@ -142,7 +162,7 @@ var directOrderLogs = mysqlTable(
     id: int("id").autoincrement().primaryKey(),
     userId: varchar("userId", { length: 64 }).notNull(),
     configId: varchar("configId", { length: 80 }),
-    environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
+    environment: mysqlEnum("environment", ["live"]).notNull(),
     symbol: varchar("symbol", { length: 32 }).notNull(),
     side: varchar("side", { length: 8 }).notNull(),
     qty: double("qty").notNull(),
@@ -153,7 +173,9 @@ var directOrderLogs = mysqlTable(
     message: varchar("message", { length: 500 }),
     createdAt: timestamp("createdAt").defaultNow().notNull()
   },
-  (table) => [index("direct_order_logs_user_idx").on(table.userId, table.createdAt)]
+  (table) => [
+    index("direct_order_logs_user_idx").on(table.userId, table.createdAt)
+  ]
 );
 
 // server/_core/env.ts
@@ -364,11 +386,8 @@ var GET_USER_INFO_WITH_JWT_PATH = `/webdev.v1.WebDevAuthPublicService/GetUserInf
 var OAuthService = class {
   constructor(client) {
     this.client = client;
-    console.log("[OAuth] Initialized with baseURL:", ENV.oAuthServerUrl);
     if (!ENV.oAuthServerUrl) {
-      console.error(
-        "[OAuth] ERROR: MANUS_OAUTH_API_URL is not configured! Set MANUS_OAUTH_API_URL environment variable."
-      );
+      console.error("[OAuth] Provider configuration is unavailable.");
     }
   }
   decodeState(state) {
@@ -459,7 +478,7 @@ var SDKServer = class {
   }
   getSessionSecret() {
     const secret = ENV.cookieSecret;
-    if (!secret) throw new Error("MANUS_JWT_SECRET is unavailable");
+    if (!secret) throw new Error("Session signing is unavailable");
     return new TextEncoder().encode(secret);
   }
   /**
@@ -741,7 +760,7 @@ async function fetchJson(url, timeout = 7e3) {
       signal: controller.signal,
       headers: { "User-Agent": UA, Accept: "application/json" }
     });
-    if (!res.ok) throw new Error(`${url} -> HTTP ${res.status}`);
+    if (!res.ok) throw new Error("Market provider unavailable");
     return await res.json();
   } finally {
     clearTimeout(timer);
@@ -773,7 +792,7 @@ function cached(ttl, loader) {
 var loadSpot = cached(SPOT_TTL, async () => {
   const data = await fetchJson("https://api.gold-api.com/price/XAU");
   if (!data?.price || !Number.isFinite(data.price))
-    throw new Error("gold-api: bad payload");
+    throw new Error("Market payload invalid");
   return {
     price: data.price,
     updatedAt: new Date(data.updatedAt).getTime() || Date.now()
@@ -833,8 +852,7 @@ async function getQuote() {
       spot: price2,
       ratio: 1,
       updatedAt: Date.now(),
-      source: "degraded",
-      sources: { spot: "gold-api.com", ticks: "tidak tersedia" }
+      source: "degraded"
     };
   }
   const ratio = spot ? spot.price / ticker.last : 1;
@@ -860,11 +878,7 @@ async function getQuote() {
     spot: spot ? round2(spot.price) : price,
     ratio: round6(ratio),
     updatedAt: Date.now(),
-    source: spot ? "live" : "degraded",
-    sources: {
-      spot: spot ? "gold-api.com" : "fallback: Binance PAXG",
-      ticks: ticker.host.includes("vision") ? "Binance data-api" : "Binance api"
-    }
+    source: spot ? "live" : "degraded"
   };
 }
 async function binanceKlines(interval, limit, endTime) {
@@ -1826,14 +1840,14 @@ function encryptionKey() {
   const raw = ENV.exchangeEncryptionKey;
   if (!raw) {
     throw new SecretBoxError(
-      "EXCHANGE_ENCRYPTION_KEY belum dikonfigurasi pada server.",
+      "Penyimpanan aman belum siap dikonfigurasi.",
       "KEY_NOT_CONFIGURED"
     );
   }
   const key = Buffer.from(raw, "base64");
   if (key.length !== 32) {
     throw new SecretBoxError(
-      "EXCHANGE_ENCRYPTION_KEY harus berupa base64 32 byte.",
+      "Konfigurasi penyimpanan aman tidak valid.",
       "KEY_INVALID"
     );
   }
@@ -1900,7 +1914,7 @@ async function requireDb() {
   const db = await getDb();
   if (!db) {
     throw new DirectStoreError(
-      "Database belum dikonfigurasi; direct trading membutuhkan DATABASE_URL.",
+      "Penyimpanan akun belum tersedia; direct trading tidak dapat dijalankan.",
       "DATABASE_REQUIRED"
     );
   }
@@ -2050,7 +2064,7 @@ var DirectTradeError = class extends Error {
 function assertLiveAllowed() {
   if (!ENV.directLiveEnabled) {
     throw new DirectTradeError(
-      "Trading Live direct dinonaktifkan. Aktifkan DIRECT_LIVE_ENABLED=true hanya setelah audit dan uji selesai.",
+      "Trading Live direct masih dinonaktifkan oleh pengaman server.",
       "LIVE_DISABLED"
     );
   }

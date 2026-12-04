@@ -526,10 +526,9 @@ export default function Backtest() {
                 </p>
               )}
               <p className="num text-[9px] leading-relaxed text-[var(--muted-foreground)]">
-                Candle historis Binance PAXG/USDT diskalakan ke spot XAU. Entry
-                di open bar berikutnya, SL dicek sebelum TP, stop/target
-                dihitung ulang dari harga fill, spread dibebankan saat entry dan
-                exit.
+                Candle historis dikalibrasi ke spot XAU. Entry di open bar
+                berikutnya, SL dicek sebelum TP, stop/target dihitung ulang dari
+                harga fill, spread dibebankan saat entry dan exit.
               </p>
             </div>
           </Panel>

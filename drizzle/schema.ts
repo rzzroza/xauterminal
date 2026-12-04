@@ -1,4 +1,16 @@
-import { bigint, double, index, int, mediumtext, mysqlEnum, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+import {
+  bigint,
+  double,
+  index,
+  int,
+  mediumtext,
+  mysqlEnum,
+  mysqlTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  varchar,
+} from "drizzle-orm/mysql-core";
 
 /**
  * Core user table backing auth flow.
@@ -67,7 +79,9 @@ export const backtestRuns = mysqlTable(
     winRate: int("winRate").notNull().default(0),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
-  table => [index("backtest_runs_client_idx").on(table.clientId, table.createdAt)]
+  table => [
+    index("backtest_runs_client_idx").on(table.clientId, table.createdAt),
+  ]
 );
 
 export type BacktestRun = typeof backtestRuns.$inferSelect;
@@ -84,7 +98,7 @@ export const exchangeAccounts = mysqlTable(
     id: int("id").autoincrement().primaryKey(),
     userId: varchar("userId", { length: 64 }).notNull(),
     exchange: varchar("exchange", { length: 32 }).notNull().default("mexc"),
-    environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
+    environment: mysqlEnum("environment", ["live"]).notNull(),
     label: varchar("label", { length: 96 }).notNull(),
     apiKeySealed: text("apiKeySealed").notNull(),
     apiSecretSealed: text("apiSecretSealed").notNull(),
@@ -92,7 +106,13 @@ export const exchangeAccounts = mysqlTable(
     createdAt: timestamp("createdAt").defaultNow().notNull(),
     updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   },
-  table => [uniqueIndex("exchange_accounts_user_env_idx").on(table.userId, table.exchange, table.environment)]
+  table => [
+    uniqueIndex("exchange_accounts_user_env_idx").on(
+      table.userId,
+      table.exchange,
+      table.environment
+    ),
+  ]
 );
 
 export type ExchangeAccount = typeof exchangeAccounts.$inferSelect;
@@ -105,7 +125,7 @@ export const directAutoConfigs = mysqlTable(
     id: varchar("id", { length: 80 }).primaryKey(),
     userId: varchar("userId", { length: 64 }).notNull(),
     exchange: varchar("exchange", { length: 32 }).notNull().default("mexc"),
-    environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
+    environment: mysqlEnum("environment", ["live"]).notNull(),
     symbol: varchar("symbol", { length: 32 }).notNull(),
     timeframe: varchar("timeframe", { length: 8 }).notNull(),
     strategy: varchar("strategy", { length: 32 }).notNull(),
@@ -118,7 +138,9 @@ export const directAutoConfigs = mysqlTable(
     maxPositions: int("maxPositions").notNull(),
     dailyLossPct: double("dailyLossPct").notNull(),
     riskPct: double("riskPct").notNull(),
-    state: mysqlEnum("state", ["running", "stopped"]).notNull().default("stopped"),
+    state: mysqlEnum("state", ["running", "stopped"])
+      .notNull()
+      .default("stopped"),
     dayKey: varchar("dayKey", { length: 10 }),
     dayStartEquity: double("dayStartEquity"),
     lastProcessedBar: bigint("lastProcessedBar", { mode: "number" }),
@@ -148,7 +170,7 @@ export const directOrderLogs = mysqlTable(
     id: int("id").autoincrement().primaryKey(),
     userId: varchar("userId", { length: 64 }).notNull(),
     configId: varchar("configId", { length: 80 }),
-    environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
+    environment: mysqlEnum("environment", ["live"]).notNull(),
     symbol: varchar("symbol", { length: 32 }).notNull(),
     side: varchar("side", { length: 8 }).notNull(),
     qty: double("qty").notNull(),
@@ -159,5 +181,7 @@ export const directOrderLogs = mysqlTable(
     message: varchar("message", { length: 500 }),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
-  table => [index("direct_order_logs_user_idx").on(table.userId, table.createdAt)]
+  table => [
+    index("direct_order_logs_user_idx").on(table.userId, table.createdAt),
+  ]
 );

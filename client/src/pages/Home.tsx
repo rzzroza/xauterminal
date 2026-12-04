@@ -1,17 +1,7 @@
-import {
-  Activity,
-  ArrowUpRight,
-  BarChart3,
-  Database,
-  Radio,
-  ShieldCheck,
-  Wifi,
-  WifiOff,
-} from "lucide-react";
+import { Activity, ArrowUpRight, BarChart3, Radio } from "lucide-react";
 import { Link } from "wouter";
-import { useAuth } from "@/_core/hooks/useAuth";
 import { useQuote } from "@/hooks/useMarket";
-import { Panel, StatCell, StatusPill } from "@/components/ui-kit";
+import { Panel, StatCell } from "@/components/ui-kit";
 import { fmtPct, fmtPrice } from "@/lib/format";
 import TerminalShell from "@/components/TerminalShell";
 
@@ -32,45 +22,8 @@ const modules = [
   },
 ];
 
-function ServiceRow({
-  icon: Icon,
-  label,
-  detail,
-  state,
-}: {
-  icon: typeof Radio;
-  label: string;
-  detail: string;
-  state: "ready" | "guarded" | "degraded";
-}) {
-  const tone =
-    state === "ready" ? "live" : state === "guarded" ? "warn" : "dead";
-  const text =
-    state === "ready" ? "READY" : state === "guarded" ? "GUARDED" : "CHECK";
-  return (
-    <div className="flex items-center justify-between gap-3 border-b border-[var(--hair)] py-3 last:border-0">
-      <div className="flex min-w-0 items-center gap-3">
-        <Icon
-          aria-hidden="true"
-          size={15}
-          className="shrink-0 text-[var(--muted-foreground)]"
-        />
-        <div className="min-w-0">
-          <div className="label text-[var(--foreground)]">{label}</div>
-          <div className="num truncate text-[10px] text-[var(--muted-foreground)]">
-            {detail}
-          </div>
-        </div>
-      </div>
-      <StatusPill tone={tone}>{text}</StatusPill>
-    </div>
-  );
-}
-
 export default function Home() {
   const { quote, isLoading, isStale, isError } = useQuote();
-  const { isAuthenticated, loading: authLoading } = useAuth();
-  const online = typeof navigator === "undefined" ? true : navigator.onLine;
   const marketTone = quote && quote.change >= 0 ? "up" : "down";
 
   return (
@@ -92,14 +45,6 @@ export default function Home() {
               modul trading dari HP.
             </p>
           </div>
-          <StatusPill tone={online ? "live" : "dead"}>
-            {online ? (
-              <Wifi aria-hidden="true" size={12} />
-            ) : (
-              <WifiOff aria-hidden="true" size={12} />
-            )}
-            {online ? "ONLINE" : "OFFLINE"}
-          </StatusPill>
         </div>
 
         <Panel
@@ -145,77 +90,39 @@ export default function Home() {
           )}
         </Panel>
 
-        <div className="grid gap-3 lg:grid-cols-[1.35fr_0.65fr]">
-          <Panel
-            title="WORKSPACES"
-            meta="auto-trade & backtest"
-            className="self-start"
-          >
-            <div className="grid gap-px bg-[var(--hair)] sm:grid-cols-2">
-              {modules.map(({ href, code, title, text, icon: Icon }) => (
-                <Link
-                  key={href}
-                  href={href}
-                  className="group flex min-h-[120px] flex-col bg-[var(--panel)] p-4 transition-colors hover:bg-[var(--amber-soft)] focus-visible:bg-[var(--amber-soft)]"
-                >
-                  <div className="flex items-center justify-between text-[var(--muted-foreground)]">
-                    <span className="num text-[10px]">{code}</span>
-                    <Icon aria-hidden="true" size={17} />
+        <Panel
+          title="WORKSPACES"
+          meta="auto-trade & backtest"
+          className="self-start"
+        >
+          <div className="grid gap-px bg-[var(--hair)] sm:grid-cols-2">
+            {modules.map(({ href, code, title, text, icon: Icon }) => (
+              <Link
+                key={href}
+                href={href}
+                className="group flex min-h-[120px] flex-col bg-[var(--panel)] p-4 transition-colors hover:bg-[var(--amber-soft)] focus-visible:bg-[var(--amber-soft)]"
+              >
+                <div className="flex items-center justify-between text-[var(--muted-foreground)]">
+                  <span className="num text-[10px]">{code}</span>
+                  <Icon aria-hidden="true" size={17} />
+                </div>
+                <div className="mt-4 flex items-end justify-between gap-2">
+                  <div>
+                    <h2 className="label text-[var(--foreground)]">{title}</h2>
+                    <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted-foreground)]">
+                      {text}
+                    </p>
                   </div>
-                  <div className="mt-4 flex items-end justify-between gap-2">
-                    <div>
-                      <h2 className="label text-[var(--foreground)]">
-                        {title}
-                      </h2>
-                      <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted-foreground)]">
-                        {text}
-                      </p>
-                    </div>
-                    <ArrowUpRight
-                      aria-hidden="true"
-                      size={16}
-                      className="shrink-0 text-[var(--amber)] transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
-                    />
-                  </div>
-                </Link>
-              ))}
-            </div>
-          </Panel>
-
-          <Panel title="SYSTEM STATUS" meta="safe defaults">
-            <div className="px-3">
-              <ServiceRow
-                icon={Database}
-                label="Market feed"
-                detail="Binance PAXG + spot reference"
-                state={quote ? "ready" : "degraded"}
-              />
-              <ServiceRow
-                icon={ShieldCheck}
-                label="Risk gate"
-                detail="Live auto-trade tetap guarded"
-                state="guarded"
-              />
-              <ServiceRow
-                icon={Radio}
-                label="Session"
-                detail={
-                  authLoading
-                    ? "checking auth…"
-                    : isAuthenticated
-                      ? "authenticated"
-                      : "guest mode"
-                }
-                state={authLoading ? "degraded" : "ready"}
-              />
-            </div>
-            <div className="border-t border-[var(--hair)] px-3 py-3 text-[11px] leading-relaxed text-[var(--muted-foreground)]">
-              Tidak ada credential atau data akun yang ditampilkan di dashboard
-              publik. API key MEXC hanya dihubungkan dari modul Live dan
-              disimpan terenkripsi di server.
-            </div>
-          </Panel>
-        </div>
+                  <ArrowUpRight
+                    aria-hidden="true"
+                    size={16}
+                    className="shrink-0 text-[var(--amber)] transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
+                  />
+                </div>
+              </Link>
+            ))}
+          </div>
+        </Panel>
 
         <Panel
           title="URUTAN PENGGUNAAN"
@@ -244,11 +151,7 @@ export default function Home() {
               className="mt-0.5 shrink-0 text-[var(--amber)]"
             />
             <span>
-              Live tetap diblokir server sampai{" "}
-              <span className="num text-[var(--foreground)]">
-                DIRECT_LIVE_ENABLED=true
-              </span>{" "}
-              dipasang secara sadar di Vercel.
+              Live tetap diblokir server sampai konfigurasi server yang aman.
             </span>
           </div>
         </Panel>

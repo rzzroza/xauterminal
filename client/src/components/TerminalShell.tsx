@@ -218,12 +218,10 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
 
       <footer className="hidden items-center justify-between border-t border-[var(--hair)] px-5 py-2 lg:flex">
         <span className="num text-[10px] text-[var(--muted-foreground)]">
-          Data: gold-api.com (spot) · Binance PAXG/USDT (tick &amp; candle,
-          diskalakan ke spot) · akun simulasi
+          Market feed · harga referensi XAU/USD · mode aman
         </span>
         <span className="num text-[10px] text-[var(--muted-foreground)]">
-          {quote ? `${quote.sources.spot} / ${quote.sources.ticks}` : "feed —"}{" "}
-          · kontrak 100 oz · leverage 1:100
+          {quote ? "feed aktif" : "feed —"} · kontrak 100 oz · leverage 1:100
         </span>
       </footer>
 

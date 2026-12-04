@@ -568,17 +568,13 @@ export default function DirectTrading() {
               </button>
               {!liveEnabled && (
                 <p className="text-[10px] leading-relaxed text-[var(--muted-foreground)]">
-                  START aktif setelah server diizinkan dengan{" "}
-                  <span className="num text-[var(--foreground)]">
-                    DIRECT_LIVE_ENABLED=true
-                  </span>
-                  .
+                  START aktif setelah server mengizinkan eksekusi Live secara
+                  eksplisit.
                 </p>
               )}
               <p className="num text-[9px] leading-relaxed text-[var(--muted-foreground)]">
                 Live hanya berjalan melalui scheduler server pada candle
-                tertutup. Butuh AUTOMATION_SECRET + workflow GitHub Actions
-                setiap 5 menit.
+                tertutup dan tidak bergantung pada browser yang terbuka.
               </p>
               {(autoStatus.data ?? []).length === 0 && (
                 <p className="label">Belum ada konfigurasi auto-trade.</p>

@@ -48,7 +48,7 @@ export class DirectTradeError extends Error {
 export function assertLiveAllowed() {
   if (!ENV.directLiveEnabled) {
     throw new DirectTradeError(
-      "Trading Live direct dinonaktifkan. Aktifkan DIRECT_LIVE_ENABLED=true hanya setelah audit dan uji selesai.",
+      "Trading Live direct masih dinonaktifkan oleh pengaman server.",
       "LIVE_DISABLED"
     );
   }

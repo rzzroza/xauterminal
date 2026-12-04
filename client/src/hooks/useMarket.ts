@@ -19,7 +19,6 @@ export type Quote = {
   ratio: number;
   updatedAt: number;
   source: "live" | "degraded";
-  sources: { spot: string; ticks: string };
 };
 
 export function useQuote() {

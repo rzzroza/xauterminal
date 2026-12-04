@@ -22,14 +22,14 @@ function encryptionKey(): Buffer {
   const raw = ENV.exchangeEncryptionKey;
   if (!raw) {
     throw new SecretBoxError(
-      "EXCHANGE_ENCRYPTION_KEY belum dikonfigurasi pada server.",
+      "Penyimpanan aman belum siap dikonfigurasi.",
       "KEY_NOT_CONFIGURED"
     );
   }
   const key = Buffer.from(raw, "base64");
   if (key.length !== 32) {
     throw new SecretBoxError(
-      "EXCHANGE_ENCRYPTION_KEY harus berupa base64 32 byte.",
+      "Konfigurasi penyimpanan aman tidak valid.",
       "KEY_INVALID"
     );
   }
