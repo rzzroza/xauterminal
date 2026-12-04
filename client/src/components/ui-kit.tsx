@@ -22,7 +22,7 @@ export function Panel({
       className={`panel relative ${bracket ? "corner-bracket" : ""} ${className}`}
     >
       {title && (
-        <header className="panel-head">
+        <header className="panel-head flex-wrap">
           <div className="flex min-w-0 items-baseline gap-2">
             <h2 className="label text-[var(--foreground)]">{title}</h2>
             {meta && (

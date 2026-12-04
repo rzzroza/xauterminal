@@ -39,13 +39,6 @@ const TF: { value: Timeframe; label: string }[] = [
   { value: "1h", label: "1H" },
 ];
 
-const SPEEDS = [
-  { value: "4", label: "4×" },
-  { value: "16", label: "16×" },
-  { value: "60", label: "60×" },
-  { value: "200", label: "200×" },
-];
-
 const BAR_OPTIONS = [
   { value: "800", label: "800" },
   { value: "1500", label: "1.500" },
@@ -117,7 +110,6 @@ export default function Backtest() {
   const [result, setResult] = useState<BacktestResult | null>(null);
   const [cursor, setCursor] = useState(0);
   const [running, setRunning] = useState(false);
-  const [speed, setSpeed] = useState(16);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -194,7 +186,7 @@ export default function Backtest() {
     commissionInput,
   ]);
 
-  // playback loop — advances `cursor` at `speed` bars/second
+  // Playback loop — advances the cursor at a steady, readable pace.
   useEffect(() => {
     if (!running || !result) return;
     let raf = 0;
@@ -203,7 +195,7 @@ export default function Backtest() {
     const loop = (now: number) => {
       const dt = Math.min(250, now - last);
       last = now;
-      acc += (dt / 1000) * speed;
+      acc += (dt / 1000) * 16;
       if (acc >= 1) {
         const steps = Math.floor(acc);
         acc -= steps;
@@ -213,7 +205,7 @@ export default function Backtest() {
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [running, result, speed]);
+  }, [running, result]);
 
   useEffect(() => {
     if (result && cursor >= result.bars.length - 1 && running)
@@ -222,7 +214,7 @@ export default function Backtest() {
 
   const finished = !!result && cursor >= result.bars.length - 1;
 
-  // keyboard: space = play/pause, → = one bar, R = reset
+  // Keyboard: space = play/pause, → = one bar, R = reset.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -546,7 +538,7 @@ export default function Backtest() {
             bracket
             action={
               result ? (
-                <div className="flex flex-wrap items-center justify-end gap-1.5">
+                <div className="flex w-full flex-wrap items-center justify-start gap-1.5 sm:w-auto sm:justify-end">
                   <button
                     type="button"
                     onClick={() => {
@@ -565,34 +557,6 @@ export default function Backtest() {
                   >
                     {running ? "Pause" : finished ? "Putar ulang" : "Play"}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRunning(false);
-                      setCursor(c =>
-                        Math.min((result?.bars.length ?? 1) - 1, c + 1)
-                      );
-                    }}
-                    className="btn-ghost min-h-9 px-2 py-1"
-                  >
-                    Step
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRunning(false);
-                      setCursor(0);
-                    }}
-                    className="btn-ghost min-h-9 px-2 py-1"
-                  >
-                    Reset
-                  </button>
-                  <Segmented
-                    options={SPEEDS}
-                    value={String(speed)}
-                    onChange={v => setSpeed(Number(v))}
-                    className="hidden sm:inline-flex"
-                  />
                 </div>
               ) : null
             }
@@ -658,28 +622,17 @@ export default function Backtest() {
                       ? `${fmtTime(result.candles[cursor].t, true)} UTC`
                       : "—"}
                   </span>
-                  <div className="sm:hidden">
-                    <Segmented
-                      options={SPEEDS}
-                      value={String(speed)}
-                      onChange={v => setSpeed(Number(v))}
-                    />
-                  </div>
                 </div>
               </>
             ) : (
               <div className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
-                <span className="num text-[40px] leading-none text-[var(--hair-strong)]">
-                  02
-                </span>
                 <h3 className="num text-[14px] text-[var(--foreground)]">
                   Mesin menunggu konfigurasi
                 </h3>
                 <p className="max-w-sm text-[12px] leading-relaxed text-[var(--muted-foreground)]">
                   Pilih strategi, atur risiko, lalu muat candle historis.
-                  Simulasi berjalan bar demi bar — Anda bisa pause, maju satu
-                  bar, atau mempercepat hingga 200 bar/detik (spasi =
-                  play/pause, ←/→ = satu bar).
+                  Simulasi berjalan bar demi bar dengan kecepatan yang nyaman
+                  dibaca (spasi = play/pause, ←/→ = satu bar).
                 </p>
               </div>
             )}

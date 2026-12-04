@@ -257,16 +257,6 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
             </Link>
           );
         })}
-        <div className="flex flex-1 flex-col items-center justify-center gap-1 border-l border-[var(--hair)]">
-          <span className="num text-[9px] text-[var(--muted-foreground)]">
-            {fmtPrice(quote?.price)}
-          </span>
-          <span
-            className={`num text-[10px] ${signedClass(quote?.changePct ?? 0)}`}
-          >
-            {fmtPct(quote?.changePct ?? 0)}
-          </span>
-        </div>
       </nav>
     </div>
   );
