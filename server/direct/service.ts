@@ -11,11 +11,12 @@ import {
   getDirectCandles,
   getDirectInstruments,
   getDirectPositions,
+  normalizeMexcSymbol,
   placeDirectOrder,
   roundToStep,
   type DirectEnvironment,
   type DirectInstrument,
-} from "./bybit";
+} from "./mexc";
 import {
   deleteExchangeAccount,
   DirectStoreError,
@@ -56,7 +57,7 @@ export function assertEnvironmentAllowed(environment: DirectEnvironment) {
 function credentialsOf(account: Awaited<ReturnType<typeof getExchangeAccount>>) {
   if (!account) {
     throw new DirectTradeError(
-      "Akun exchange belum terhubung. Simpan API key Bybit terlebih dahulu.",
+      "Akun exchange belum terhubung. Simpan API key MEXC terlebih dahulu.",
       "ACCOUNT_NOT_CONNECTED"
     );
   }
@@ -86,7 +87,7 @@ export async function connectExchange(input: {
   const account = await getDirectAccount(credentials);
   await saveExchangeAccount({
     userId: input.userId,
-    exchange: "bybit",
+    exchange: "mexc",
     environment: input.environment,
     label: input.label,
     apiKey: credentials.apiKey,
@@ -174,7 +175,7 @@ function consumeDirectConfirmation(userId: string, token: string, payload: Order
 }
 
 function instrumentOf(instruments: DirectInstrument[], symbol: string) {
-  const instrument = instruments.find(item => item.symbol === symbol);
+  const instrument = instruments.find(item => item.symbol === normalizeMexcSymbol(symbol));
   if (!instrument) {
     throw new DirectTradeError("Simbol tidak didukung untuk direct trading.", "UNSUPPORTED_SYMBOL");
   }
@@ -382,13 +383,14 @@ export async function startAutoTrade(input: AutoTradeStartInput) {
   assertEnvironmentAllowed(input.environment);
   const account = await getExchangeAccount(input.userId, input.environment);
   credentialsOf(account);
-  const id = `direct_${input.userId}_${input.environment}_${input.symbol}_${input.timeframe}`.slice(0, 80);
+  const symbol = normalizeMexcSymbol(input.symbol);
+  const id = `direct_${input.userId}_${input.environment}_${symbol}_${input.timeframe}`.slice(0, 80);
   await upsertAutoConfig({
     id,
     userId: input.userId,
-    exchange: "bybit",
+    exchange: "mexc",
     environment: input.environment,
-    symbol: input.symbol,
+    symbol,
     timeframe: input.timeframe,
     strategy: input.strategy.strategy,
     params: JSON.stringify(input.strategy.params),
@@ -489,7 +491,7 @@ async function tickOne(config: DirectAutoConfig) {
     }
 
     const instruments = await getDirectInstruments(credentials.environment);
-    const instrument = instruments.find(item => item.symbol === config.symbol);
+    const instrument = instruments.find(item => item.symbol === normalizeMexcSymbol(config.symbol));
     if (!instrument) {
       patch.lastReason = "instrumen tidak tersedia";
       return patch;

@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { createServer } from "http";
 import { createApp } from "./index";
-import { startAutoTradeWorker } from "../autoTrade";
+import { tickAutoTrade } from "../direct/service";
 import { ENV } from "./env";
 
 async function startServer() {
@@ -14,11 +14,11 @@ async function startServer() {
   server.listen(port, "0.0.0.0", () => {
     console.log(`Server listening on port ${port}`);
     const persistentRuntime = process.env.AUTO_TRADE_PERSISTENT_RUNTIME === "true";
-    if (ENV.autoTradeWorkerEnabled && persistentRuntime && ENV.mt5BridgeUrl) {
+    if (ENV.autoTradeWorkerEnabled && persistentRuntime) {
       console.log(`Auto-trade worker enabled; poll=${ENV.autoTradePollMs}ms`);
-      startAutoTradeWorker();
+      setInterval(() => void tickAutoTrade().catch(error => console.error("Auto-trade tick gagal:", error)), ENV.autoTradePollMs);
     } else if (ENV.autoTradeWorkerEnabled) {
-      console.warn("Auto-trade worker tidak dimulai: butuh AUTO_TRADE_PERSISTENT_RUNTIME=true dan MT5_BRIDGE_URL.");
+      console.warn("Auto-trade worker tidak dimulai: butuh AUTO_TRADE_PERSISTENT_RUNTIME=true pada runtime persisten.");
     }
   });
 }

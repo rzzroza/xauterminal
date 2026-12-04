@@ -7,9 +7,9 @@ import { fmtPct, fmtPrice } from "@/lib/format";
 import TerminalShell from "@/components/TerminalShell";
 
 const modules = [
-  { href: "/live", code: "01", title: "Live Trading", text: "MT5 bridge, account, posisi, dan guard Demo/Live.", icon: Radio },
+  { href: "/direct", code: "01", title: "MEXC Auto-trade", text: "Strategi, risk gate, dan eksekusi XAUT_USDT dari web.", icon: Radio },
   { href: "/backtest", code: "02", title: "Realtime Backtest", text: "Uji Liquidity Sweep + MSS secara deterministik.", icon: BarChart3 },
-  { href: "/direct", code: "03", title: "Direct API", text: "Koneksi provider exchange dan eksekusi dengan risk gate.", icon: Activity },
+  { href: "/direct", code: "03", title: "Akun MEXC", text: "Hubungkan API key tanpa izin Withdraw.", icon: Activity },
 ];
 
 function ServiceRow({ icon: Icon, label, detail, state }: { icon: typeof Radio; label: string; detail: string; state: "ready" | "guarded" | "degraded" }) {
@@ -48,7 +48,7 @@ export default function Home() {
       </div>
       <Panel title="URUTAN PENGGUNAAN" meta="mulai dari sini" className="mt-4">
         <div className="grid gap-px bg-[var(--hair)] sm:grid-cols-4">
-          {["1 · Masuk aplikasi dari tombol header", "2 · Uji strategi di Backtest", "3 · Live: buka terminal resmi Valetax", "4 · Direct: hubungkan API exchange"].map(step => <div key={step} className="bg-[var(--panel)] p-3 text-[11px] leading-relaxed text-[var(--muted-foreground)]">{step}</div>)}
+          {["1 · Masuk aplikasi", "2 · Uji strategi di Backtest", "3 · Hubungkan API MEXC", "4 · Aktifkan auto-trade Demo lalu Live"].map(step => <div key={step} className="bg-[var(--panel)] p-3 text-[11px] leading-relaxed text-[var(--muted-foreground)]">{step}</div>)}
         </div>
       </Panel>
       </main>

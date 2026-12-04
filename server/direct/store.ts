@@ -7,7 +7,7 @@ import {
   type DirectAutoConfig,
 } from "../../drizzle/schema";
 import { keyFingerprint, openSecret, sealSecret } from "./crypto";
-import type { DirectEnvironment } from "./bybit";
+import type { DirectEnvironment } from "./mexc";
 
 export class DirectStoreError extends Error {
   constructor(
@@ -88,7 +88,7 @@ export async function getExchangeAccount(
     .where(
       and(
         eq(exchangeAccounts.userId, userId),
-        eq(exchangeAccounts.exchange, "bybit"),
+        eq(exchangeAccounts.exchange, "mexc"),
         eq(exchangeAccounts.environment, environment)
       )
     )
@@ -128,7 +128,7 @@ export async function deleteExchangeAccount(userId: string, environment: DirectE
     .where(
       and(
         eq(exchangeAccounts.userId, userId),
-        eq(exchangeAccounts.exchange, "bybit"),
+        eq(exchangeAccounts.exchange, "mexc"),
         eq(exchangeAccounts.environment, environment)
       )
     );

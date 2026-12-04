@@ -33,10 +33,10 @@ function numeric(value: string) {
 
 export default function DirectTrading() {
   const [environment, setEnvironment] = useState<"demo" | "live">("demo");
-  const [label, setLabel] = useState("Bybit utama");
+  const [label, setLabel] = useState("MEXC utama");
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
-  const [symbol, setSymbol] = useState("XAUTUSDT");
+  const [symbol, setSymbol] = useState("XAUT_USDT");
   const [side, setSide] = useState<Side>("buy");
   const [qty, setQty] = useState("0.01");
   const [stopLoss, setStopLoss] = useState("");
@@ -121,7 +121,7 @@ export default function DirectTrading() {
     }
     const payload = {
       environment,
-      symbol: symbol as "XAUTUSDT" | "PAXGUSDT" | "BTCUSDT",
+      symbol: symbol as "XAUT_USDT" | "PAXG_USDT" | "BTC_USDT",
       side,
       qty: numericQty,
       stopLoss: stopLoss.trim() ? numeric(stopLoss) : null,
@@ -141,7 +141,7 @@ export default function DirectTrading() {
       if (!liveConfirmed) return toast.error(`Ketik "${LIVE_PHRASE}" untuk mengonfirmasi close Live.`);
       liveConfirmation = (await confirmLive.mutateAsync({
         environment: "live",
-        symbol: positionSymbol as "XAUTUSDT" | "PAXGUSDT" | "BTCUSDT",
+        symbol: positionSymbol as "XAUT_USDT" | "PAXG_USDT" | "BTC_USDT",
         side: positionSide === "buy" ? "sell" : "buy",
         qty: size,
         stopLoss: null,
@@ -150,7 +150,7 @@ export default function DirectTrading() {
     }
     closePosition.mutate({
       environment,
-      symbol: positionSymbol as "XAUTUSDT" | "PAXGUSDT" | "BTCUSDT",
+      symbol: positionSymbol as "XAUT_USDT" | "PAXG_USDT" | "BTC_USDT",
       liveConfirmation,
     });
   };
@@ -161,7 +161,7 @@ export default function DirectTrading() {
     }
     startAuto.mutate({
       environment,
-      symbol: symbol as "XAUTUSDT" | "PAXGUSDT" | "BTCUSDT",
+      symbol: symbol as "XAUT_USDT" | "PAXG_USDT" | "BTC_USDT",
       timeframe,
       strategy: {
         strategy,
@@ -184,8 +184,8 @@ export default function DirectTrading() {
     <TerminalShell>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border border-[var(--hair)] bg-[var(--panel)] px-3 py-2">
         <div>
-          <div className="num text-[12px] tracking-[0.18em] text-[var(--amber)]">DIRECT EXCHANGE GATEWAY</div>
-          <div className="label mt-1">Order dikirim melalui adapter provider yang terhubung. API key disimpan terenkripsi; Live tetap diblokir server secara default.</div>
+          <div className="num text-[12px] tracking-[0.18em] text-[var(--amber)]">MEXC AUTO-TRADE</div>
+          <div className="label mt-1">Strategi berjalan pada candle tertutup. API key terenkripsi di server; Live tetap dikunci sampai Demo lolos.</div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <StatusPill tone={connected ? "live" : "dead"}>{connected ? "exchange connected" : "belum terhubung"}</StatusPill>
@@ -279,7 +279,7 @@ export default function DirectTrading() {
               </>
             ) : (
               <div className="space-y-2 p-3">
-                <p className="label leading-relaxed">Buat API key Bybit dengan izin <b>Read + Trade</b>, tanpa izin Withdraw. Gunakan sub-akun khusus bot bila tersedia.</p>
+                <p className="label leading-relaxed">Buat API key MEXC dengan izin <b>Read + Trade</b>, tanpa izin Withdraw. IP binding disarankan.</p>
                 <label className="block"><span className="label mb-1 block">Label</span><input className="field w-full" value={label} onChange={event => setLabel(event.target.value)} /></label>
                 <label className="block"><span className="label mb-1 block">API key</span><input className="field w-full" value={apiKey} onChange={event => setApiKey(event.target.value)} autoComplete="off" /></label>
                 <label className="block"><span className="label mb-1 block">API secret</span><input className="field w-full" type="password" value={apiSecret} onChange={event => setApiSecret(event.target.value)} autoComplete="off" /></label>

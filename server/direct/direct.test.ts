@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomBytes } from "node:crypto";
 import { openSecret, sealSecret } from "./crypto";
-import { bybitSignature, roundToStep, type DirectInstrument } from "./bybit";
+import { mexcSignature, roundToStep, type DirectInstrument } from "./mexc";
 import { assertEnvironmentAllowed, DirectTradeError, validateOrderShape } from "./service";
 
 afterEach(() => vi.unstubAllEnvs());
 
 const instrument: DirectInstrument = {
-  symbol: "XAUTUSDT",
+  symbol: "XAUT_USDT",
   assetClass: "xau",
   status: "Trading",
   tickSize: 0.01,
@@ -23,18 +23,18 @@ const instrument: DirectInstrument = {
 describe("direct exchange secrets", () => {
   it("round-trips a secret bound to its owner", () => {
     vi.stubEnv("EXCHANGE_ENCRYPTION_KEY", randomBytes(32).toString("base64"));
-    const sealed = sealSecret("api-secret-value", "user-1:bybit:demo");
+    const sealed = sealSecret("api-secret-value", "user-1:mexc:demo");
     expect(sealed).not.toContain("api-secret-value");
-    expect(openSecret(sealed, "user-1:bybit:demo")).toBe("api-secret-value");
+    expect(openSecret(sealed, "user-1:mexc:demo")).toBe("api-secret-value");
   });
 
   it("rejects a secret opened with another owner or a tampered payload", () => {
     vi.stubEnv("EXCHANGE_ENCRYPTION_KEY", randomBytes(32).toString("base64"));
-    const sealed = sealSecret("api-secret-value", "user-1:bybit:demo");
-    expect(() => openSecret(sealed, "user-2:bybit:demo")).toThrow(/tidak dapat dibuka/);
+    const sealed = sealSecret("api-secret-value", "user-1:mexc:demo");
+    expect(() => openSecret(sealed, "user-2:mexc:demo")).toThrow(/tidak dapat dibuka/);
     const parts = sealed.split(".");
     parts[3] = Buffer.from("tampered").toString("base64url");
-    expect(() => openSecret(parts.join("."), "user-1:bybit:demo")).toThrow(/tidak dapat dibuka/);
+    expect(() => openSecret(parts.join("."), "user-1:mexc:demo")).toThrow(/tidak dapat dibuka/);
   });
 
   it("fails closed when the encryption key is missing", () => {
@@ -43,10 +43,10 @@ describe("direct exchange secrets", () => {
   });
 });
 
-describe("bybit adapter", () => {
+describe("mexc adapter", () => {
   it("signs requests with the documented HMAC payload order", () => {
-    expect(bybitSignature("secret", "1700000000000", "key", "5000", "payload")).toBe(
-      "149ffccf015a80fcbb5418ef11688df00e9c97414fd6225791632bb51d8db972"
+    expect(mexcSignature("secret", "1700000000000", "key", "payload")).toBe(
+      "1648cd938f6253e0fae1201b2cf0dd8bb6d3eb8d168ea0e47e44da4ffdb5eee4"
     );
   });
 

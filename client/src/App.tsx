@@ -1,7 +1,6 @@
 import { Suspense, lazy } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import LiveTrading from "@/pages/LiveTrading";
 import DirectTrading from "@/pages/DirectTrading";
 import Home from "@/pages/Home";
 import NotFound from "@/pages/NotFound";
@@ -30,8 +29,8 @@ function Router() {
         <Route path="/">
           <Home />
         </Route>
-        <Route path="/live" component={LiveTrading} />
         <Route path="/direct" component={DirectTrading} />
+        <Route path="/live" component={DirectTrading} />
         <Route path="/backtest" component={Backtest} />
         <Route path="/404" component={NotFound} />
         <Route component={NotFound} />

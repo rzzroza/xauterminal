@@ -83,7 +83,7 @@ export const exchangeAccounts = mysqlTable(
   {
     id: int("id").autoincrement().primaryKey(),
     userId: varchar("userId", { length: 64 }).notNull(),
-    exchange: varchar("exchange", { length: 32 }).notNull().default("bybit"),
+    exchange: varchar("exchange", { length: 32 }).notNull().default("mexc"),
     environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
     label: varchar("label", { length: 96 }).notNull(),
     apiKeySealed: text("apiKeySealed").notNull(),
@@ -104,7 +104,7 @@ export const directAutoConfigs = mysqlTable(
   {
     id: varchar("id", { length: 80 }).primaryKey(),
     userId: varchar("userId", { length: 64 }).notNull(),
-    exchange: varchar("exchange", { length: 32 }).notNull().default("bybit"),
+    exchange: varchar("exchange", { length: 32 }).notNull().default("mexc"),
     environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
     symbol: varchar("symbol", { length: 32 }).notNull(),
     timeframe: varchar("timeframe", { length: 8 }).notNull(),

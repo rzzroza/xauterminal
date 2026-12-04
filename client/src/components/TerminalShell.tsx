@@ -22,9 +22,8 @@ function Wordmark() {
 
 const NAV = [
   { href: "/", label: "Overview", code: "00" },
-  { href: "/live", label: "Live", code: "01" },
+  { href: "/direct", label: "Auto-trade", code: "01" },
   { href: "/backtest", label: "Backtest", code: "02" },
-  { href: "/direct", label: "Direct", code: "03" },
 ];
 
 function NavTabs({ location }: { location: string }) {
@@ -216,7 +215,7 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
             >
               <span className="num text-[9px] opacity-60">{item.code}</span>
               <span className="label" style={{ color: active ? "var(--amber)" : undefined }}>
-                {item.href === "/live" ? "Live" : item.href === "/backtest" ? "Backtest" : "Direct"}
+                {item.href === "/direct" ? "Auto-trade" : "Backtest"}
               </span>
               {active && <span className="absolute top-0 h-px w-10 bg-[var(--amber)]" />}
             </Link>

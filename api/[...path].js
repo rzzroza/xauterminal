@@ -86,7 +86,7 @@ var exchangeAccounts = mysqlTable(
   {
     id: int("id").autoincrement().primaryKey(),
     userId: varchar("userId", { length: 64 }).notNull(),
-    exchange: varchar("exchange", { length: 32 }).notNull().default("bybit"),
+    exchange: varchar("exchange", { length: 32 }).notNull().default("mexc"),
     environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
     label: varchar("label", { length: 96 }).notNull(),
     apiKeySealed: text("apiKeySealed").notNull(),
@@ -102,7 +102,7 @@ var directAutoConfigs = mysqlTable(
   {
     id: varchar("id", { length: 80 }).primaryKey(),
     userId: varchar("userId", { length: 64 }).notNull(),
-    exchange: varchar("exchange", { length: 32 }).notNull().default("bybit"),
+    exchange: varchar("exchange", { length: 32 }).notNull().default("mexc"),
     environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
     symbol: varchar("symbol", { length: 32 }).notNull(),
     timeframe: varchar("timeframe", { length: 8 }).notNull(),
@@ -182,21 +182,6 @@ var ENV = {
   },
   get forgeApiKey() {
     return process.env.MANUS_API_KEY ?? "";
-  },
-  get mt5BridgeUrl() {
-    return process.env.MT5_BRIDGE_URL ?? "";
-  },
-  get mt5BridgeToken() {
-    return process.env.MT5_BRIDGE_TOKEN ?? "";
-  },
-  get cTraderClientId() {
-    return process.env.CTRADER_CLIENT_ID ?? "";
-  },
-  get cTraderClientSecret() {
-    return process.env.CTRADER_CLIENT_SECRET ?? "";
-  },
-  get cTraderRedirectUri() {
-    return process.env.CTRADER_REDIRECT_URI ?? "";
   },
   get autoTradeWorkerEnabled() {
     return process.env.AUTO_TRADE_WORKER_ENABLED === "true";
@@ -698,7 +683,7 @@ function publicPlatformScript(env = process.env) {
 }
 
 // server/routers.ts
-import { z as z4 } from "zod";
+import { z as z3 } from "zod";
 import { TRPCError as TRPCError3 } from "@trpc/server";
 
 // server/_core/systemRouter.ts
@@ -1080,205 +1065,449 @@ function isTimeframe(value) {
   return typeof value === "string" && value in timeframeMs;
 }
 
-// server/mt5.ts
+// server/_core/voiceTranscription.ts
+async function transcribeAudio(options) {
+  try {
+    const audioUrl = new URL(options.audioUrl);
+    const blockedHost = /^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|::1|169\.254\.\d{1,3}\.\d{1,3})$/i.test(audioUrl.hostname);
+    if (audioUrl.protocol !== "https:" || blockedHost) {
+      return {
+        error: "Audio URL must use a public HTTPS address",
+        code: "INVALID_FORMAT"
+      };
+    }
+    if (!ENV.forgeApiUrl) {
+      return {
+        error: "Voice transcription service is not configured",
+        code: "SERVICE_ERROR",
+        details: "MANUS_API_URL is not set"
+      };
+    }
+    if (!ENV.forgeApiKey) {
+      return {
+        error: "Voice transcription service authentication is missing",
+        code: "SERVICE_ERROR",
+        details: "MANUS_API_KEY is not set"
+      };
+    }
+    let audioBuffer;
+    let mimeType;
+    try {
+      const response2 = await fetch(audioUrl, { redirect: "error" });
+      if (!response2.ok) {
+        return {
+          error: "Failed to download audio file",
+          code: "INVALID_FORMAT",
+          details: `HTTP ${response2.status}: ${response2.statusText}`
+        };
+      }
+      audioBuffer = Buffer.from(await response2.arrayBuffer());
+      mimeType = response2.headers.get("content-type") || "audio/mpeg";
+      const sizeMB = audioBuffer.length / (1024 * 1024);
+      if (sizeMB > 16) {
+        return {
+          error: "Audio file exceeds maximum size limit",
+          code: "FILE_TOO_LARGE",
+          details: `File size is ${sizeMB.toFixed(2)}MB, maximum allowed is 16MB`
+        };
+      }
+    } catch (error) {
+      return {
+        error: "Failed to fetch audio file",
+        code: "SERVICE_ERROR",
+        details: error instanceof Error ? error.message : "Unknown error"
+      };
+    }
+    const formData = new FormData();
+    const filename = `audio.${getFileExtension(mimeType)}`;
+    const audioBlob = new Blob([new Uint8Array(audioBuffer)], { type: mimeType });
+    formData.append("file", audioBlob, filename);
+    formData.append("model", "whisper-1");
+    formData.append("response_format", "verbose_json");
+    const prompt = options.prompt || (options.language ? `Transcribe the user's voice to text, the user's working language is ${getLanguageName(options.language)}` : "Transcribe the user's voice to text");
+    formData.append("prompt", prompt);
+    const baseUrl = ENV.forgeApiUrl.endsWith("/") ? ENV.forgeApiUrl : `${ENV.forgeApiUrl}/`;
+    const fullUrl = new URL(
+      "v1/audio/transcriptions",
+      baseUrl
+    ).toString();
+    const response = await fetch(fullUrl, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${ENV.forgeApiKey}`,
+        "Accept-Encoding": "identity"
+      },
+      body: formData
+    });
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => "");
+      return {
+        error: "Transcription service request failed",
+        code: "TRANSCRIPTION_FAILED",
+        details: `${response.status} ${response.statusText}${errorText ? `: ${errorText}` : ""}`
+      };
+    }
+    const whisperResponse = await response.json();
+    if (!whisperResponse.text || typeof whisperResponse.text !== "string") {
+      return {
+        error: "Invalid transcription response",
+        code: "SERVICE_ERROR",
+        details: "Transcription service returned an invalid response format"
+      };
+    }
+    return whisperResponse;
+  } catch (error) {
+    return {
+      error: "Voice transcription failed",
+      code: "SERVICE_ERROR",
+      details: error instanceof Error ? error.message : "An unexpected error occurred"
+    };
+  }
+}
+function getFileExtension(mimeType) {
+  const mimeToExt = {
+    "audio/webm": "webm",
+    "audio/mp3": "mp3",
+    "audio/mpeg": "mp3",
+    "audio/wav": "wav",
+    "audio/wave": "wav",
+    "audio/ogg": "ogg",
+    "audio/m4a": "m4a",
+    "audio/mp4": "m4a"
+  };
+  return mimeToExt[mimeType] || "audio";
+}
+function getLanguageName(langCode) {
+  const langMap = {
+    "en": "English",
+    "es": "Spanish",
+    "fr": "French",
+    "de": "German",
+    "it": "Italian",
+    "pt": "Portuguese",
+    "ru": "Russian",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "zh": "Chinese",
+    "ar": "Arabic",
+    "hi": "Hindi",
+    "nl": "Dutch",
+    "pl": "Polish",
+    "tr": "Turkish",
+    "sv": "Swedish",
+    "da": "Danish",
+    "no": "Norwegian",
+    "fi": "Finnish"
+  };
+  return langMap[langCode] || langCode;
+}
+
+// server/direct/mexc.ts
+import { createHmac } from "node:crypto";
 import { z as z2 } from "zod";
-var mt5ModeSchema = z2.enum(["demo", "live"]);
-var bridgeStatusSchema = z2.object({
-  connected: z2.boolean(),
-  mode: mt5ModeSchema,
-  server: z2.string().max(160).nullable().optional(),
-  accountLogin: z2.string().max(64).nullable().optional(),
-  tradeAllowed: z2.boolean().default(false),
-  lastTickAt: z2.number().finite().nullable().optional()
-});
-var symbolSchema = z2.object({
-  symbol: z2.string().min(1).max(64),
-  assetClass: z2.enum(["xau", "btc"]),
-  description: z2.string().max(200).optional(),
-  digits: z2.number().int().min(0).max(10),
-  volumeMin: z2.number().finite().positive(),
-  volumeMax: z2.number().finite().positive(),
-  volumeStep: z2.number().finite().positive(),
-  contractSize: z2.number().finite().positive().optional(),
-  tickSize: z2.number().finite().positive(),
-  bid: z2.number().finite().positive().nullable(),
-  ask: z2.number().finite().positive().nullable(),
-  tradeAllowed: z2.boolean()
-});
-var accountSchema = z2.object({
-  mode: mt5ModeSchema,
-  login: z2.string().max(64),
-  server: z2.string().max(160),
-  currency: z2.string().max(16),
-  balance: z2.number().finite(),
-  equity: z2.number().finite(),
-  margin: z2.number().finite().nonnegative(),
-  freeMargin: z2.number().finite(),
-  leverage: z2.number().int().positive(),
-  tradeAllowed: z2.boolean()
-});
-var positionSchema = z2.object({
-  ticket: z2.string().max(80),
-  symbol: z2.string().min(1).max(64),
-  side: z2.enum(["buy", "sell"]),
-  volume: z2.number().finite().positive(),
-  priceOpen: z2.number().finite().positive(),
-  priceCurrent: z2.number().finite().positive(),
-  sl: z2.number().finite().positive().nullable(),
-  tp: z2.number().finite().positive().nullable(),
-  profit: z2.number().finite(),
-  openedAt: z2.number().finite()
-});
-var brokerCandleSchema = z2.object({
-  t: z2.number().finite(),
-  o: z2.number().finite().positive(),
-  h: z2.number().finite().positive(),
-  l: z2.number().finite().positive(),
-  c: z2.number().finite().positive(),
-  v: z2.number().finite().nonnegative()
-});
-var orderSchema = z2.object({
-  orderId: z2.string().min(1).max(100),
-  status: z2.enum([
-    "accepted",
-    "filled",
-    "partially_filled",
-    "rejected",
-    "pending"
-  ]),
-  symbol: z2.string().min(1).max(64),
-  mode: mt5ModeSchema,
-  side: z2.enum(["buy", "sell"]),
-  volume: z2.number().finite().positive(),
-  price: z2.number().finite().positive().nullable(),
-  message: z2.string().max(500).optional()
-});
-var liveConfirmations = /* @__PURE__ */ new Map();
-var Mt5BridgeError = class extends Error {
-  constructor(message, code = "MT5_BRIDGE_ERROR") {
+var BASE_URL = "https://api.mexc.com";
+var RECV_WINDOW = "10000";
+var MEXCError = class extends Error {
+  constructor(message, code, mexcCode) {
     super(message);
     this.code = code;
-    this.name = "Mt5BridgeError";
+    this.mexcCode = mexcCode;
+    this.name = "MEXCError";
   }
 };
-async function request(path, schema, init) {
-  if (!ENV.mt5BridgeUrl || !ENV.mt5BridgeToken) {
-    throw new Mt5BridgeError(
-      "MT5 bridge belum dikonfigurasi.",
-      "MT5_NOT_CONFIGURED"
+function mexcSignature(secret, timestamp2, accessKey, parameterString) {
+  return createHmac("sha256", secret).update(`${accessKey}${timestamp2}${parameterString}`).digest("hex");
+}
+function toNumber(value) {
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : NaN;
+}
+function roundToStep(value, step) {
+  if (!Number.isFinite(value) || !Number.isFinite(step) || step <= 0)
+    return NaN;
+  const decimals = decimalsForStep(step);
+  return Number((Math.floor(value / step + 1e-9) * step).toFixed(decimals));
+}
+function decimalsForStep(step) {
+  const text2 = String(step);
+  if (!Number.isFinite(step) || step <= 0) return 0;
+  if (text2.includes("e-")) return Number(text2.split("e-")[1]);
+  return Math.max(0, (text2.split(".")[1] ?? "").length);
+}
+var envelope = z2.object({
+  success: z2.boolean(),
+  code: z2.number().int(),
+  data: z2.unknown().nullable().optional(),
+  message: z2.string().optional()
+});
+function sortedQuery(query) {
+  return Object.entries(query).filter(([, value]) => value !== null && value !== void 0).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => `${key}=${value}`).join("&");
+}
+async function send(method, path, query = {}, body, credentials) {
+  const queryString = sortedQuery(query);
+  const bodyString = body ? JSON.stringify(body) : "";
+  const parameterString = body ? bodyString : queryString;
+  const url = `${BASE_URL}${path}${queryString ? `?${queryString}` : ""}`;
+  const headers = {
+    Accept: "application/json",
+    Language: "English"
+  };
+  if (body) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (credentials) {
+    const timestamp2 = Date.now().toString();
+    headers.ApiKey = credentials.apiKey;
+    headers["Request-Time"] = timestamp2;
+    headers["Recv-Window"] = RECV_WINDOW;
+    headers.Signature = mexcSignature(
+      credentials.apiSecret,
+      timestamp2,
+      credentials.apiKey,
+      parameterString
     );
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7e3);
+  const timer = setTimeout(() => controller.abort(), 12e3);
   try {
-    const response = await fetch(
-      `${ENV.mt5BridgeUrl.replace(/\/$/, "")}${path}`,
-      {
-        ...init,
-        signal: controller.signal,
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${ENV.mt5BridgeToken}`,
-          ...init?.headers
-        }
-      }
-    );
-    if (!response.ok)
-      throw new Mt5BridgeError(
-        `MT5 bridge menolak request (${response.status}).`,
-        `MT5_HTTP_${response.status}`
+    const response = await fetch(url, {
+      method,
+      headers,
+      body: body ? bodyString : void 0,
+      signal: controller.signal
+    });
+    if (!response.ok) {
+      throw new MEXCError(
+        `MEXC menolak request (HTTP ${response.status}).`,
+        `MEXC_HTTP_${response.status}`
       );
-    const body = await response.json();
-    const parsed = schema.safeParse(body);
+    }
+    const parsed = envelope.safeParse(await response.json());
     if (!parsed.success)
-      throw new Mt5BridgeError(
-        "Respons MT5 bridge tidak valid.",
-        "MT5_INVALID_RESPONSE"
+      throw new MEXCError("Respons MEXC tidak valid.", "MEXC_INVALID_RESPONSE");
+    if (!parsed.data.success || parsed.data.code !== 0) {
+      throw new MEXCError(
+        `MEXC: ${parsed.data.message ?? "request ditolak"}`,
+        "MEXC_REJECTED",
+        parsed.data.code
       );
-    return parsed.data;
+    }
+    return parsed.data.data;
   } catch (error) {
-    if (error instanceof Mt5BridgeError) throw error;
-    if (error instanceof DOMException && error.name === "AbortError")
-      throw new Mt5BridgeError("MT5 bridge timeout.", "MT5_TIMEOUT");
-    throw new Mt5BridgeError(
-      "MT5 bridge tidak dapat dihubungi.",
-      "MT5_UNAVAILABLE"
+    if (error instanceof MEXCError) throw error;
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new MEXCError(
+        "MEXC timeout; status order tidak dapat dipastikan.",
+        "MEXC_TIMEOUT"
+      );
+    }
+    throw new MEXCError(
+      "MEXC tidak dapat dihubungi; status request tidak dapat dipastikan.",
+      "MEXC_UNAVAILABLE"
     );
   } finally {
     clearTimeout(timer);
   }
 }
-function isLiveOrderAllowed(mode, confirmation) {
-  return mode === "demo" || typeof confirmation === "string" && confirmation.length >= 32;
+var SYMBOLS = {
+  XAUT_USDT: "xau",
+  PAXG_USDT: "xau",
+  BTC_USDT: "btc"
+};
+var SYMBOL_ALIASES = {
+  XAUTUSDT: "XAUT_USDT",
+  PAXGUSDT: "PAXG_USDT",
+  BTCUSDT: "BTC_USDT"
+};
+var SUPPORTED_DIRECT_SYMBOLS = Object.keys(SYMBOLS);
+function normalizeMexcSymbol(symbol) {
+  return SYMBOL_ALIASES[symbol] ?? symbol;
 }
-function issueLiveConfirmation(userId, payload) {
-  const token = `${crypto.randomUUID()}${crypto.randomUUID().replaceAll("-", "")}`;
-  const expiresAt = Date.now() + 9e4;
-  liveConfirmations.set(token, { userId, payload, expiresAt });
-  return { token, expiresAt };
+var detailSchema = z2.object({
+  symbol: z2.string(),
+  state: z2.union([z2.string(), z2.number()]),
+  priceScale: z2.number().int().nonnegative(),
+  volScale: z2.number().int().nonnegative(),
+  minVol: z2.union([z2.string(), z2.number()]),
+  maxVol: z2.union([z2.string(), z2.number()])
+});
+var tickerSchema = z2.object({
+  bid1: z2.union([z2.string(), z2.number()]).optional(),
+  ask1: z2.union([z2.string(), z2.number()]).optional(),
+  lastPrice: z2.union([z2.string(), z2.number()]).optional(),
+  fairPrice: z2.union([z2.string(), z2.number()]).optional()
+});
+function scaleValue(scale) {
+  return 10 ** -scale;
 }
-function consumeLiveConfirmation(userId, token, payload) {
-  const stored = liveConfirmations.get(token);
-  liveConfirmations.delete(token);
-  return Boolean(
-    stored && stored.userId === userId && stored.expiresAt > Date.now() && JSON.stringify(stored.payload) === JSON.stringify(payload)
-  );
-}
-async function getMt5Status(mode) {
-  return request(
-    `/v1/status?mode=${encodeURIComponent(mode)}`,
-    bridgeStatusSchema
-  );
-}
-async function discoverMt5Symbols() {
-  return request(
-    "/v1/symbols",
-    z2.object({ symbols: z2.array(symbolSchema).max(2e3) })
-  ).then((result) => result.symbols);
-}
-async function getMt5Account(mode) {
-  return request(`/v1/account?mode=${encodeURIComponent(mode)}`, accountSchema);
-}
-async function getMt5Positions(mode) {
-  return request(
-    `/v1/positions?mode=${encodeURIComponent(mode)}`,
-    z2.object({ positions: z2.array(positionSchema).max(500) })
-  ).then((result) => result.positions);
-}
-async function placeMt5Order(order) {
-  if (!isLiveOrderAllowed(order.mode, order.liveConfirmation)) {
-    throw new Mt5BridgeError(
-      "Order live memerlukan konfirmasi server yang valid.",
-      "LIVE_CONFIRMATION_REQUIRED"
+async function getDirectInstruments(environment) {
+  const details = await send("GET", "/api/v1/contract/detail");
+  const list = z2.array(z2.unknown()).safeParse(details);
+  if (!list.success)
+    throw new MEXCError(
+      "Data contract MEXC tidak valid.",
+      "MEXC_INVALID_INSTRUMENTS"
     );
-  }
-  if (!Number.isFinite(order.volume) || order.volume <= 0 || !order.symbol || !order.clientOrderId) {
-    throw new Mt5BridgeError(
-      "Parameter order MT5 tidak valid.",
-      "MT5_INVALID_ORDER"
-    );
-  }
-  return request("/v1/orders", orderSchema, {
-    method: "POST",
-    body: JSON.stringify(order)
+  const supported = list.data.filter((item) => {
+    const parsed = detailSchema.safeParse(item);
+    return parsed.success && parsed.data.symbol in SYMBOLS;
   });
-}
-async function closeMt5Position(mode, ticket, volume, liveConfirmation) {
-  if (!isLiveOrderAllowed(mode, liveConfirmation)) {
-    throw new Mt5BridgeError(
-      "Close posisi live memerlukan konfirmasi server yang valid.",
-      "LIVE_CONFIRMATION_REQUIRED"
-    );
+  const results = [];
+  for (const raw of supported) {
+    const item = detailSchema.parse(raw);
+    let ticker;
+    try {
+      ticker = await send("GET", "/api/v1/contract/ticker", {
+        symbol: item.symbol
+      });
+    } catch {
+      ticker = null;
+    }
+    const price = tickerSchema.safeParse(ticker);
+    results.push({
+      symbol: item.symbol,
+      assetClass: SYMBOLS[item.symbol],
+      status: String(item.state).toLowerCase() === "0" || String(item.state).toLowerCase() === "enabled" ? "Trading" : String(item.state),
+      tickSize: scaleValue(item.priceScale),
+      qtyStep: scaleValue(item.volScale),
+      minQty: toNumber(item.minVol),
+      maxQty: toNumber(item.maxVol),
+      bid: price.success ? toNumber(price.data.bid1) : null,
+      ask: price.success ? toNumber(price.data.ask1) : null,
+      last: price.success ? toNumber(price.data.lastPrice) : null,
+      mark: price.success ? toNumber(price.data.fairPrice) : null
+    });
   }
-  return request("/v1/positions/close", orderSchema, {
-    method: "POST",
-    body: JSON.stringify({ mode, ticket, volume })
-  });
+  return results;
+}
+var INTERVAL = {
+  "1m": "Min1",
+  "5m": "Min5",
+  "15m": "Min15",
+  "1h": "Min60"
+};
+async function getDirectCandles(environment, symbol, timeframe, limit = 240) {
+  const result = await send(
+    "GET",
+    `/api/v1/contract/kline/${normalizeMexcSymbol(symbol)}`,
+    {
+      interval: INTERVAL[timeframe] ?? "Min5"
+    }
+  );
+  const object = z2.object({
+    time: z2.array(z2.number()),
+    open: z2.array(z2.union([z2.string(), z2.number()])),
+    high: z2.array(z2.union([z2.string(), z2.number()])),
+    low: z2.array(z2.union([z2.string(), z2.number()])),
+    close: z2.array(z2.union([z2.string(), z2.number()])),
+    vol: z2.array(z2.union([z2.string(), z2.number()]))
+  }).safeParse(result);
+  if (!object.success)
+    throw new MEXCError(
+      "Data candle MEXC tidak valid.",
+      "MEXC_INVALID_CANDLES"
+    );
+  return object.data.time.map((time, i) => ({
+    t: time * (time < 1e10 ? 1e3 : 1),
+    o: toNumber(object.data.open[i]),
+    h: toNumber(object.data.high[i]),
+    l: toNumber(object.data.low[i]),
+    c: toNumber(object.data.close[i]),
+    v: toNumber(object.data.vol[i])
+  })).filter((row) => [row.t, row.o, row.h, row.l, row.c].every(Number.isFinite)).slice(-Math.min(1e3, Math.max(3, limit))).sort((a, b) => a.t - b.t);
+}
+async function getDirectAccount(credentials) {
+  const result = await send(
+    "GET",
+    "/api/v1/private/account/assets",
+    { currency: "USDT" },
+    void 0,
+    credentials
+  );
+  const parsed = z2.array(z2.record(z2.string(), z2.unknown())).safeParse(result);
+  if (!parsed.success || !parsed.data[0])
+    throw new MEXCError("Data akun MEXC tidak valid.", "MEXC_INVALID_ACCOUNT");
+  const row = parsed.data[0];
+  const equity = toNumber(row.equity ?? row.cashBalance ?? row.walletBalance);
+  const wallet = toNumber(row.cashBalance ?? row.walletBalance ?? row.equity);
+  const available = toNumber(row.availableBalance ?? row.availableCash);
+  return {
+    environment: credentials.environment,
+    equity,
+    walletBalance: wallet,
+    availableBalance: available,
+    usdt: wallet
+  };
+}
+async function getDirectPositions(credentials, symbol) {
+  const result = await send(
+    "GET",
+    "/api/v1/private/position/open_positions",
+    symbol ? { symbol: normalizeMexcSymbol(symbol) } : {},
+    void 0,
+    credentials
+  );
+  const parsed = z2.array(z2.record(z2.string(), z2.unknown())).safeParse(result);
+  if (!parsed.success)
+    throw new MEXCError(
+      "Data posisi MEXC tidak valid.",
+      "MEXC_INVALID_POSITIONS"
+    );
+  return parsed.data.map((row) => {
+    const positionType = Number(row.positionType);
+    return {
+      symbol: String(row.symbol),
+      side: positionType === 2 ? "sell" : "buy",
+      size: toNumber(row.holdVol),
+      entryPrice: toNumber(row.openAvgPrice),
+      markPrice: toNumber(row.fairPrice),
+      unrealisedPnl: toNumber(row.unrealisedProfit),
+      stopLoss: toNumber(row.stopLossPrice) || null,
+      takeProfit: toNumber(row.takeProfitPrice) || null
+    };
+  }).filter((row) => row.size > 0 && row.symbol in SYMBOLS);
+}
+async function placeDirectOrder(credentials, order) {
+  const mexcSymbol = normalizeMexcSymbol(order.symbol);
+  const body = {
+    symbol: mexcSymbol,
+    price: 0,
+    vol: String(order.qty),
+    side: order.reduceOnly ? order.side === "buy" ? 4 : 2 : order.side === "buy" ? 1 : 3,
+    type: 5,
+    openType: 2,
+    externalOid: order.orderLinkId,
+    positionMode: 2
+  };
+  if (order.reduceOnly) body.reduceOnly = true;
+  if (!order.reduceOnly && order.stopLoss)
+    body.stopLossPrice = String(order.stopLoss);
+  if (!order.reduceOnly && order.takeProfit)
+    body.takeProfitPrice = String(order.takeProfit);
+  const result = await send(
+    "POST",
+    "/api/v1/private/order/create",
+    {},
+    body,
+    credentials
+  );
+  const parsed = z2.object({ orderId: z2.union([z2.string(), z2.number()]) }).safeParse(result);
+  if (!parsed.success)
+    throw new MEXCError(
+      "Respons order MEXC tidak valid.",
+      "MEXC_INVALID_ORDER"
+    );
+  return {
+    orderId: String(parsed.data.orderId),
+    orderLinkId: order.orderLinkId,
+    symbol: order.symbol,
+    side: order.side,
+    qty: order.qty
+  };
 }
 
-// server/autoTrade.ts
-import { createHash } from "node:crypto";
+// server/direct/service.ts
+import { randomUUID } from "node:crypto";
 
 // client/src/lib/engine.ts
 var BARS_PER_YEAR = {
@@ -1687,502 +1916,11 @@ function buildStrategySignals(candles, cfg) {
   return signals;
 }
 
-// server/autoTrade.ts
-var AutoTradeError = class extends Error {
-  constructor(message, code) {
-    super(message);
-    this.code = code;
-    this.name = "AutoTradeError";
-  }
-};
-var registry = /* @__PURE__ */ new Map();
-function configId(config) {
-  if (config.id) return config.id;
-  return createHash("sha256").update(JSON.stringify(config)).digest("hex").slice(0, 24);
-}
-function sanitized(entry) {
-  return { ...entry.status, processedSignalCount: entry.processed.size };
-}
-function assertConfig(config) {
-  if (config.mode === "live")
-    throw new AutoTradeError(
-      "Auto-trade live ditolak: mode live belum di-arm.",
-      "LIVE_MODE_NOT_ARMED"
-    );
-  if (!config.symbol || !Number.isFinite(config.maxSpread) || config.maxSpread < 0 || !Number.isInteger(config.maxPositions) || config.maxPositions < 1 || !Number.isFinite(config.dailyLossPct) || config.dailyLossPct < 0) {
-    throw new AutoTradeError(
-      "Konfigurasi auto-trade tidak valid.",
-      "INVALID_CONFIG"
-    );
-  }
-}
-function startAutoTrade(config) {
-  assertConfig(config);
-  const id = configId(config);
-  const now = Date.now();
-  const existing = registry.get(id);
-  if (existing) {
-    existing.config = config;
-    existing.status.state = "running";
-    existing.status.error = null;
-    return sanitized(existing);
-  }
-  const entry = {
-    config,
-    status: {
-      id,
-      state: "running",
-      mode: config.mode,
-      symbol: config.symbol,
-      timeframe: config.timeframe,
-      lastPollAt: null,
-      lastOrderAt: null,
-      orderCount: 0,
-      processedSignalCount: 0,
-      lastReason: null,
-      error: null
-    },
-    processed: /* @__PURE__ */ new Set(),
-    day: new Date(now).toISOString().slice(0, 10),
-    dayStartBalance: NaN
-  };
-  registry.set(id, entry);
-  return sanitized(entry);
-}
-function stopAutoTrade(id) {
-  const entry = registry.get(id);
-  if (!entry) return null;
-  entry.status.state = "stopped";
-  entry.status.error = null;
-  return sanitized(entry);
-}
-function stopAutoTradeForUser(id, ownerId) {
-  const entry = registry.get(id);
-  if (!entry || entry.config.ownerId !== ownerId) return null;
-  return stopAutoTrade(id);
-}
-function getAutoTradeStatusForUser(ownerId) {
-  return [...registry.values()].filter((entry) => entry.config.ownerId === ownerId).map(sanitized);
-}
-
-// server/_core/voiceTranscription.ts
-async function transcribeAudio(options) {
-  try {
-    const audioUrl = new URL(options.audioUrl);
-    const blockedHost = /^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|::1|169\.254\.\d{1,3}\.\d{1,3})$/i.test(audioUrl.hostname);
-    if (audioUrl.protocol !== "https:" || blockedHost) {
-      return {
-        error: "Audio URL must use a public HTTPS address",
-        code: "INVALID_FORMAT"
-      };
-    }
-    if (!ENV.forgeApiUrl) {
-      return {
-        error: "Voice transcription service is not configured",
-        code: "SERVICE_ERROR",
-        details: "MANUS_API_URL is not set"
-      };
-    }
-    if (!ENV.forgeApiKey) {
-      return {
-        error: "Voice transcription service authentication is missing",
-        code: "SERVICE_ERROR",
-        details: "MANUS_API_KEY is not set"
-      };
-    }
-    let audioBuffer;
-    let mimeType;
-    try {
-      const response2 = await fetch(audioUrl, { redirect: "error" });
-      if (!response2.ok) {
-        return {
-          error: "Failed to download audio file",
-          code: "INVALID_FORMAT",
-          details: `HTTP ${response2.status}: ${response2.statusText}`
-        };
-      }
-      audioBuffer = Buffer.from(await response2.arrayBuffer());
-      mimeType = response2.headers.get("content-type") || "audio/mpeg";
-      const sizeMB = audioBuffer.length / (1024 * 1024);
-      if (sizeMB > 16) {
-        return {
-          error: "Audio file exceeds maximum size limit",
-          code: "FILE_TOO_LARGE",
-          details: `File size is ${sizeMB.toFixed(2)}MB, maximum allowed is 16MB`
-        };
-      }
-    } catch (error) {
-      return {
-        error: "Failed to fetch audio file",
-        code: "SERVICE_ERROR",
-        details: error instanceof Error ? error.message : "Unknown error"
-      };
-    }
-    const formData = new FormData();
-    const filename = `audio.${getFileExtension(mimeType)}`;
-    const audioBlob = new Blob([new Uint8Array(audioBuffer)], { type: mimeType });
-    formData.append("file", audioBlob, filename);
-    formData.append("model", "whisper-1");
-    formData.append("response_format", "verbose_json");
-    const prompt = options.prompt || (options.language ? `Transcribe the user's voice to text, the user's working language is ${getLanguageName(options.language)}` : "Transcribe the user's voice to text");
-    formData.append("prompt", prompt);
-    const baseUrl = ENV.forgeApiUrl.endsWith("/") ? ENV.forgeApiUrl : `${ENV.forgeApiUrl}/`;
-    const fullUrl = new URL(
-      "v1/audio/transcriptions",
-      baseUrl
-    ).toString();
-    const response = await fetch(fullUrl, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${ENV.forgeApiKey}`,
-        "Accept-Encoding": "identity"
-      },
-      body: formData
-    });
-    if (!response.ok) {
-      const errorText = await response.text().catch(() => "");
-      return {
-        error: "Transcription service request failed",
-        code: "TRANSCRIPTION_FAILED",
-        details: `${response.status} ${response.statusText}${errorText ? `: ${errorText}` : ""}`
-      };
-    }
-    const whisperResponse = await response.json();
-    if (!whisperResponse.text || typeof whisperResponse.text !== "string") {
-      return {
-        error: "Invalid transcription response",
-        code: "SERVICE_ERROR",
-        details: "Transcription service returned an invalid response format"
-      };
-    }
-    return whisperResponse;
-  } catch (error) {
-    return {
-      error: "Voice transcription failed",
-      code: "SERVICE_ERROR",
-      details: error instanceof Error ? error.message : "An unexpected error occurred"
-    };
-  }
-}
-function getFileExtension(mimeType) {
-  const mimeToExt = {
-    "audio/webm": "webm",
-    "audio/mp3": "mp3",
-    "audio/mpeg": "mp3",
-    "audio/wav": "wav",
-    "audio/wave": "wav",
-    "audio/ogg": "ogg",
-    "audio/m4a": "m4a",
-    "audio/mp4": "m4a"
-  };
-  return mimeToExt[mimeType] || "audio";
-}
-function getLanguageName(langCode) {
-  const langMap = {
-    "en": "English",
-    "es": "Spanish",
-    "fr": "French",
-    "de": "German",
-    "it": "Italian",
-    "pt": "Portuguese",
-    "ru": "Russian",
-    "ja": "Japanese",
-    "ko": "Korean",
-    "zh": "Chinese",
-    "ar": "Arabic",
-    "hi": "Hindi",
-    "nl": "Dutch",
-    "pl": "Polish",
-    "tr": "Turkish",
-    "sv": "Swedish",
-    "da": "Danish",
-    "no": "Norwegian",
-    "fi": "Finnish"
-  };
-  return langMap[langCode] || langCode;
-}
-
-// server/direct/bybit.ts
-import { createHmac } from "node:crypto";
-import { z as z3 } from "zod";
-var BASE_URL = {
-  demo: "https://api-demo.bybit.com",
-  live: "https://api.bybit.com"
-};
-var RECV_WINDOW = "5000";
-var BybitError = class extends Error {
-  constructor(message, code, retCode) {
-    super(message);
-    this.code = code;
-    this.retCode = retCode;
-    this.name = "BybitError";
-  }
-};
-function bybitSignature(secret, timestamp2, apiKey, recvWindow, payload) {
-  return createHmac("sha256", secret).update(`${timestamp2}${apiKey}${recvWindow}${payload}`).digest("hex");
-}
-function toNumber(value) {
-  const parsed = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(parsed) ? parsed : NaN;
-}
-function roundToStep(value, step) {
-  if (!Number.isFinite(value) || !Number.isFinite(step) || step <= 0) return NaN;
-  const decimals = Math.max(0, (String(step).split(".")[1] ?? "").length);
-  return Number((Math.floor(value / step + 1e-9) * step).toFixed(decimals));
-}
-var envelope = z3.object({
-  retCode: z3.number().int(),
-  retMsg: z3.string(),
-  result: z3.unknown().optional()
-});
-async function send(baseUrl, method, path, query = {}, body, credentials) {
-  const search = new URLSearchParams(query).toString();
-  const payload = body ? JSON.stringify(body) : search;
-  const url = `${baseUrl}${path}${search ? `?${search}` : ""}`;
-  const headers = { Accept: "application/json" };
-  if (body) headers["Content-Type"] = "application/json";
-  if (credentials) {
-    const timestamp2 = Date.now().toString();
-    headers["X-BAPI-API-KEY"] = credentials.apiKey;
-    headers["X-BAPI-TIMESTAMP"] = timestamp2;
-    headers["X-BAPI-RECV-WINDOW"] = RECV_WINDOW;
-    headers["X-BAPI-SIGN"] = bybitSignature(
-      credentials.apiSecret,
-      timestamp2,
-      credentials.apiKey,
-      RECV_WINDOW,
-      payload
-    );
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12e3);
-  try {
-    const response = await fetch(url, {
-      method,
-      headers,
-      body: body ? payload : void 0,
-      signal: controller.signal
-    });
-    if (!response.ok) {
-      throw new BybitError(
-        `Bybit menolak request (HTTP ${response.status}).`,
-        `BYBIT_HTTP_${response.status}`
-      );
-    }
-    const parsed = envelope.safeParse(await response.json());
-    if (!parsed.success) {
-      throw new BybitError("Respons Bybit tidak valid.", "BYBIT_INVALID_RESPONSE");
-    }
-    if (parsed.data.retCode !== 0) {
-      throw new BybitError(
-        `Bybit: ${parsed.data.retMsg}`,
-        "BYBIT_REJECTED",
-        parsed.data.retCode
-      );
-    }
-    return parsed.data.result;
-  } catch (error) {
-    if (error instanceof BybitError) throw error;
-    if (error instanceof DOMException && error.name === "AbortError") {
-      throw new BybitError("Bybit timeout.", "BYBIT_TIMEOUT");
-    }
-    throw new BybitError("Bybit tidak dapat dihubungi.", "BYBIT_UNAVAILABLE");
-  } finally {
-    clearTimeout(timer);
-  }
-}
-var instrumentSchema = z3.object({
-  symbol: z3.string(),
-  status: z3.string(),
-  priceFilter: z3.object({ tickSize: z3.string() }),
-  lotSizeFilter: z3.object({
-    qtyStep: z3.string(),
-    minOrderQty: z3.string(),
-    maxOrderQty: z3.string()
-  })
-});
-var ASSET_CLASS = {
-  XAUTUSDT: "xau",
-  PAXGUSDT: "xau",
-  BTCUSDT: "btc"
-};
-var SUPPORTED_DIRECT_SYMBOLS = Object.keys(ASSET_CLASS);
-async function getDirectInstruments(environment) {
-  const base = BASE_URL[environment];
-  const results = [];
-  for (const symbol of SUPPORTED_DIRECT_SYMBOLS) {
-    let info;
-    let ticker;
-    try {
-      [info, ticker] = await Promise.all([
-        send(base, "GET", "/v5/market/instruments-info", { category: "linear", symbol }),
-        send(base, "GET", "/v5/market/tickers", { category: "linear", symbol })
-      ]);
-    } catch {
-      continue;
-    }
-    const list = z3.object({ list: z3.array(instrumentSchema) }).safeParse(info);
-    const tickers = z3.object({
-      list: z3.array(
-        z3.object({
-          bid1Price: z3.string(),
-          ask1Price: z3.string(),
-          lastPrice: z3.string(),
-          markPrice: z3.string().optional()
-        })
-      )
-    }).safeParse(ticker);
-    const item = list.success ? list.data.list[0] : void 0;
-    if (!item) continue;
-    const price = tickers.success ? tickers.data.list[0] : void 0;
-    results.push({
-      symbol: item.symbol,
-      assetClass: ASSET_CLASS[item.symbol] ?? "btc",
-      status: item.status,
-      tickSize: toNumber(item.priceFilter.tickSize),
-      qtyStep: toNumber(item.lotSizeFilter.qtyStep),
-      minQty: toNumber(item.lotSizeFilter.minOrderQty),
-      maxQty: toNumber(item.lotSizeFilter.maxOrderQty),
-      bid: price ? toNumber(price.bid1Price) : null,
-      ask: price ? toNumber(price.ask1Price) : null,
-      last: price ? toNumber(price.lastPrice) : null,
-      mark: price && price.markPrice ? toNumber(price.markPrice) : null
-    });
-  }
-  return results;
-}
-var INTERVAL = { "1m": "1", "5m": "5", "15m": "15", "1h": "60" };
-async function getDirectCandles(environment, symbol, timeframe, limit = 240) {
-  const result = await send(BASE_URL[environment], "GET", "/v5/market/kline", {
-    category: "linear",
-    symbol,
-    interval: INTERVAL[timeframe] ?? "5",
-    limit: String(Math.min(1e3, Math.max(3, limit)))
-  });
-  const parsed = z3.object({ list: z3.array(z3.array(z3.string())) }).safeParse(result);
-  if (!parsed.success) throw new BybitError("Data candle Bybit tidak valid.", "BYBIT_INVALID_CANDLES");
-  return parsed.data.list.map((row) => ({
-    t: Number(row[0]),
-    o: toNumber(row[1]),
-    h: toNumber(row[2]),
-    l: toNumber(row[3]),
-    c: toNumber(row[4]),
-    v: toNumber(row[5])
-  })).filter((row) => [row.t, row.o, row.h, row.l, row.c].every(Number.isFinite)).sort((a, b) => a.t - b.t);
-}
-var walletSchema = z3.object({
-  list: z3.array(
-    z3.object({
-      totalEquity: z3.string(),
-      totalWalletBalance: z3.string(),
-      totalAvailableBalance: z3.string(),
-      coin: z3.array(
-        z3.object({
-          coin: z3.string(),
-          walletBalance: z3.string(),
-          equity: z3.string().optional(),
-          unrealisedPnl: z3.string().optional()
-        })
-      ).optional()
-    })
-  )
-});
-async function getDirectAccount(credentials) {
-  const result = await send(
-    BASE_URL[credentials.environment],
-    "GET",
-    "/v5/account/wallet-balance",
-    { accountType: "UNIFIED" },
-    void 0,
-    credentials
-  );
-  const parsed = walletSchema.safeParse(result);
-  if (!parsed.success || parsed.data.list.length === 0) {
-    throw new BybitError("Data akun Bybit tidak valid.", "BYBIT_INVALID_ACCOUNT");
-  }
-  const wallet = parsed.data.list[0];
-  const usdt = wallet.coin?.find((item) => item.coin === "USDT");
-  return {
-    environment: credentials.environment,
-    equity: toNumber(wallet.totalEquity),
-    walletBalance: toNumber(wallet.totalWalletBalance),
-    availableBalance: toNumber(wallet.totalAvailableBalance),
-    usdt: usdt ? toNumber(usdt.walletBalance) : 0
-  };
-}
-var positionSchema2 = z3.object({
-  symbol: z3.string(),
-  side: z3.string(),
-  size: z3.string(),
-  avgPrice: z3.string(),
-  markPrice: z3.string(),
-  unrealisedPnl: z3.string(),
-  stopLoss: z3.string().optional(),
-  takeProfit: z3.string().optional(),
-  positionIdx: z3.number().optional()
-});
-async function getDirectPositions(credentials, symbol) {
-  const result = await send(
-    BASE_URL[credentials.environment],
-    "GET",
-    "/v5/position/list",
-    { category: "linear", ...symbol ? { symbol } : {} },
-    void 0,
-    credentials
-  );
-  const parsed = z3.object({ list: z3.array(positionSchema2) }).safeParse(result);
-  if (!parsed.success) throw new BybitError("Data posisi Bybit tidak valid.", "BYBIT_INVALID_POSITIONS");
-  return parsed.data.list.map((position) => ({
-    symbol: position.symbol,
-    side: position.side.toLowerCase() === "sell" ? "sell" : "buy",
-    size: toNumber(position.size),
-    entryPrice: toNumber(position.avgPrice),
-    markPrice: toNumber(position.markPrice),
-    unrealisedPnl: toNumber(position.unrealisedPnl),
-    stopLoss: position.stopLoss ? toNumber(position.stopLoss) : null,
-    takeProfit: position.takeProfit ? toNumber(position.takeProfit) : null
-  })).filter((position) => position.size > 0);
-}
-async function placeDirectOrder(credentials, order) {
-  const body = {
-    category: "linear",
-    symbol: order.symbol,
-    side: order.side === "buy" ? "Buy" : "Sell",
-    orderType: "Market",
-    qty: String(order.qty),
-    positionIdx: 0,
-    orderLinkId: order.orderLinkId
-  };
-  if (order.reduceOnly) body.reduceOnly = true;
-  if (!order.reduceOnly && order.stopLoss) body.stopLoss = String(order.stopLoss);
-  if (!order.reduceOnly && order.takeProfit) body.takeProfit = String(order.takeProfit);
-  const result = await send(
-    BASE_URL[credentials.environment],
-    "POST",
-    "/v5/order/create",
-    {},
-    body,
-    credentials
-  );
-  const parsed = z3.object({ orderId: z3.string(), orderLinkId: z3.string().optional() }).safeParse(result);
-  if (!parsed.success) throw new BybitError("Respons order Bybit tidak valid.", "BYBIT_INVALID_ORDER");
-  return {
-    orderId: parsed.data.orderId,
-    orderLinkId: parsed.data.orderLinkId ?? order.orderLinkId,
-    symbol: order.symbol,
-    side: order.side,
-    qty: order.qty
-  };
-}
-
-// server/direct/service.ts
-import { randomUUID } from "node:crypto";
-
 // server/direct/store.ts
 import { and as and2, desc as desc2, eq as eq2, isNull, lt, or } from "drizzle-orm";
 
 // server/direct/crypto.ts
-import { createCipheriv, createDecipheriv, createHash as createHash2, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 var VERSION = "v1";
 var SecretBoxError = class extends Error {
   constructor(message, code) {
@@ -2248,7 +1986,7 @@ function openSecret(sealed, associatedData) {
   }
 }
 function keyFingerprint(apiKey) {
-  return createHash2("sha256").update(apiKey).digest("hex").slice(0, 12);
+  return createHash("sha256").update(apiKey).digest("hex").slice(0, 12);
 }
 
 // server/direct/store.ts
@@ -2296,7 +2034,7 @@ async function getExchangeAccount(userId, environment) {
   const rows = await db.select().from(exchangeAccounts).where(
     and2(
       eq2(exchangeAccounts.userId, userId),
-      eq2(exchangeAccounts.exchange, "bybit"),
+      eq2(exchangeAccounts.exchange, "mexc"),
       eq2(exchangeAccounts.environment, environment)
     )
   ).limit(1);
@@ -2328,7 +2066,7 @@ async function deleteExchangeAccount(userId, environment) {
   await db.delete(exchangeAccounts).where(
     and2(
       eq2(exchangeAccounts.userId, userId),
-      eq2(exchangeAccounts.exchange, "bybit"),
+      eq2(exchangeAccounts.exchange, "mexc"),
       eq2(exchangeAccounts.environment, environment)
     )
   );
@@ -2403,7 +2141,7 @@ function assertEnvironmentAllowed(environment) {
 function credentialsOf(account) {
   if (!account) {
     throw new DirectTradeError(
-      "Akun exchange belum terhubung. Simpan API key Bybit terlebih dahulu.",
+      "Akun exchange belum terhubung. Simpan API key MEXC terlebih dahulu.",
       "ACCOUNT_NOT_CONNECTED"
     );
   }
@@ -2425,7 +2163,7 @@ async function connectExchange(input) {
   const account = await getDirectAccount(credentials);
   await saveExchangeAccount({
     userId: input.userId,
-    exchange: "bybit",
+    exchange: "mexc",
     environment: input.environment,
     label: input.label,
     apiKey: credentials.apiKey,
@@ -2489,7 +2227,7 @@ function consumeDirectConfirmation(userId, token, payload) {
   );
 }
 function instrumentOf(instruments, symbol) {
-  const instrument = instruments.find((item) => item.symbol === symbol);
+  const instrument = instruments.find((item) => item.symbol === normalizeMexcSymbol(symbol));
   if (!instrument) {
     throw new DirectTradeError("Simbol tidak didukung untuk direct trading.", "UNSUPPORTED_SYMBOL");
   }
@@ -2643,17 +2381,18 @@ async function closePosition(userId, input) {
 async function getOrderLogs(userId) {
   return listDirectOrderLogs(userId);
 }
-async function startAutoTrade2(input) {
+async function startAutoTrade(input) {
   assertEnvironmentAllowed(input.environment);
   const account = await getExchangeAccount(input.userId, input.environment);
   credentialsOf(account);
-  const id = `direct_${input.userId}_${input.environment}_${input.symbol}_${input.timeframe}`.slice(0, 80);
+  const symbol = normalizeMexcSymbol(input.symbol);
+  const id = `direct_${input.userId}_${input.environment}_${symbol}_${input.timeframe}`.slice(0, 80);
   await upsertAutoConfig({
     id,
     userId: input.userId,
-    exchange: "bybit",
+    exchange: "mexc",
     environment: input.environment,
-    symbol: input.symbol,
+    symbol,
     timeframe: input.timeframe,
     strategy: input.strategy.strategy,
     params: JSON.stringify(input.strategy.params),
@@ -2670,7 +2409,7 @@ async function startAutoTrade2(input) {
   });
   return getAutoConfig(id);
 }
-async function stopAutoTrade2(userId, id) {
+async function stopAutoTrade(userId, id) {
   const config = await getAutoConfig(id);
   if (!config || config.userId !== userId) {
     throw new DirectTradeError("Konfigurasi auto-trade tidak ditemukan.", "NOT_FOUND");
@@ -2741,7 +2480,7 @@ async function tickOne(config) {
       return patch;
     }
     const instruments = await getDirectInstruments(credentials.environment);
-    const instrument = instruments.find((item) => item.symbol === config.symbol);
+    const instrument = instruments.find((item) => item.symbol === normalizeMexcSymbol(config.symbol));
     if (!instrument) {
       patch.lastReason = "instrumen tidak tersedia";
       return patch;
@@ -2847,80 +2586,30 @@ async function tickAutoTrade(options) {
   return { processed: results.length, results };
 }
 
-// server/providers.ts
-function listTradingProviders() {
-  const mt5Ready = Boolean(ENV.mt5BridgeUrl && ENV.mt5BridgeToken);
-  const cTraderOAuthReady = Boolean(
-    ENV.cTraderClientId && ENV.cTraderClientSecret && ENV.cTraderRedirectUri
-  );
-  return [
-    {
-      id: "valetax-mt5",
-      label: "Valetax MT5",
-      platform: "MT5",
-      status: mt5Ready ? "available" : "needs_bridge",
-      canConnect: mt5Ready,
-      canTrade: mt5Ready,
-      officialWebUrl: "https://valetax.com/trading-platforms/meta-trader-5-web-platform/",
-      detail: mt5Ready ? "Terhubung melalui MT5 bridge server-side; akun Demo/Live harus terisolasi." : "Konfigurasikan MT5 bridge dengan terminal Valetax yang sudah login."
-    },
-    {
-      id: "mt5-generic",
-      label: "Broker MT5 lain",
-      platform: "MT5",
-      status: mt5Ready ? "available" : "needs_bridge",
-      canConnect: mt5Ready,
-      canTrade: mt5Ready,
-      officialWebUrl: null,
-      detail: mt5Ready ? "Symbol dan server dibaca dari broker bridge; suffix XAU broker tidak diasumsikan." : "Membutuhkan bridge MT5 server-side dan konfigurasi account/server broker."
-    },
-    {
-      id: "mt4-generic",
-      label: "Broker MT4",
-      platform: "MT4",
-      status: "not_implemented",
-      canConnect: false,
-      canTrade: false,
-      officialWebUrl: "https://valetax.com/trading-platforms/",
-      detail: "Memerlukan bridge/EA MT4 terpisah; tidak boleh memakai adapter MT5 secara paksa."
-    },
-    {
-      id: "ctrader",
-      label: "cTrader OAuth",
-      platform: "cTrader",
-      status: cTraderOAuthReady ? "needs_oauth" : "needs_oauth",
-      canConnect: false,
-      canTrade: false,
-      officialWebUrl: "https://help.ctrader.com/open-api/account-authentication/",
-      detail: "cTrader membutuhkan aplikasi Open API, redirect URI, OAuth state/PKCE, token refresh, dan adapter order yang belum terpasang."
-    }
-  ];
-}
-
 // server/routers.ts
-var timeframeSchema = z4.enum(["1m", "5m", "15m", "1h"]);
-var clientIdSchema = z4.string().regex(/^cli_[a-z0-9_]{8,60}$/, "clientId tidak valid");
-var strategySchema = z4.enum(["orderflow", "liquidity", "imbalance", "snr", "emacross", "breakout"]);
-var orderSideSchema = z4.enum(["buy", "sell"]);
-var strategyParamsSchema = z4.object({
-  riskPct: z4.number().finite().min(0.1).max(100),
-  rr: z4.number().finite().min(0.5).max(20),
-  fastEma: z4.number().int().min(2).max(400),
-  slowEma: z4.number().int().min(3).max(400),
-  lookback: z4.number().int().min(3).max(240),
-  volMult: z4.number().finite().min(0.2).max(10),
-  atrMult: z4.number().finite().min(0.2).max(10)
+var timeframeSchema = z3.enum(["1m", "5m", "15m", "1h"]);
+var clientIdSchema = z3.string().regex(/^cli_[a-z0-9_]{8,60}$/, "clientId tidak valid");
+var strategySchema = z3.enum(["orderflow", "liquidity", "imbalance", "snr", "emacross", "breakout"]);
+var orderSideSchema = z3.enum(["buy", "sell"]);
+var strategyParamsSchema = z3.object({
+  riskPct: z3.number().finite().min(0.1).max(100),
+  rr: z3.number().finite().min(0.5).max(20),
+  fastEma: z3.number().int().min(2).max(400),
+  slowEma: z3.number().int().min(3).max(400),
+  lookback: z3.number().int().min(3).max(240),
+  volMult: z3.number().finite().min(0.2).max(10),
+  atrMult: z3.number().finite().min(0.2).max(10)
 });
-var autoTradeStrategySchema = z4.object({
+var autoTradeStrategySchema = z3.object({
   strategy: strategySchema,
   params: strategyParamsSchema,
   interval: timeframeSchema,
-  bars: z4.number().int().min(60).max(3e3),
-  balance: z4.number().finite().positive(),
-  spread: z4.number().finite().nonnegative(),
-  commissionPerLot: z4.number().finite().nonnegative()
+  bars: z3.number().int().min(60).max(3e3),
+  balance: z3.number().finite().positive(),
+  spread: z3.number().finite().nonnegative(),
+  commissionPerLot: z3.number().finite().nonnegative()
 });
-var jsonText = (max) => z4.string().max(max).refine((value) => {
+var jsonText = (max) => z3.string().max(max).refine((value) => {
   try {
     const parsed = JSON.parse(value);
     return parsed !== null && typeof parsed === "object";
@@ -2928,21 +2617,21 @@ var jsonText = (max) => z4.string().max(max).refine((value) => {
     return false;
   }
 }, "payload JSON tidak valid");
-var directEnvironmentSchema = z4.enum(["demo", "live"]);
-var directSymbolSchema = z4.enum(["XAUTUSDT", "PAXGUSDT", "BTCUSDT"]);
-var directOrderSchema = z4.object({
+var directEnvironmentSchema = z3.enum(["demo", "live"]);
+var directSymbolSchema = z3.enum(["XAUT_USDT", "PAXG_USDT", "BTC_USDT"]);
+var directOrderSchema = z3.object({
   environment: directEnvironmentSchema,
   symbol: directSymbolSchema,
   side: orderSideSchema,
-  qty: z4.number().finite().positive().max(1e3),
-  stopLoss: z4.number().finite().positive().nullable(),
-  takeProfit: z4.number().finite().positive().nullable()
+  qty: z3.number().finite().positive().max(1e3),
+  stopLoss: z3.number().finite().positive().nullable(),
+  takeProfit: z3.number().finite().positive().nullable()
 });
 function mapDirectError(error) {
   if (error instanceof DirectTradeError || error instanceof DirectStoreError) {
     throw new TRPCError3({ code: "PRECONDITION_FAILED", message: error.message });
   }
-  if (error instanceof BybitError) {
+  if (error instanceof MEXCError) {
     throw new TRPCError3({ code: "BAD_GATEWAY", message: error.message });
   }
   throw error;
@@ -2960,10 +2649,10 @@ var appRouter = router({
     })
   }),
   voice: router({
-    transcribe: protectedProcedure.input(z4.object({
-      audioUrl: z4.string().url().max(2048),
-      language: z4.string().trim().min(2).max(16).optional(),
-      prompt: z4.string().trim().max(2e3).optional()
+    transcribe: protectedProcedure.input(z3.object({
+      audioUrl: z3.string().url().max(2048),
+      language: z3.string().trim().min(2).max(16).optional(),
+      prompt: z3.string().trim().max(2e3).optional()
     })).mutation(async ({ input }) => {
       const result = await transcribeAudio(input);
       if ("error" in result) {
@@ -2981,9 +2670,9 @@ var appRouter = router({
       }
     }),
     candles: publicProcedure.input(
-      z4.object({
+      z3.object({
         interval: timeframeSchema.default("5m"),
-        limit: z4.number().int().min(60).max(3e3).default(240)
+        limit: z3.number().int().min(60).max(3e3).default(240)
       })
     ).query(async ({ input }) => {
       const interval = isTimeframe(input.interval) ? input.interval : "5m";
@@ -2991,132 +2680,26 @@ var appRouter = router({
       return series;
     })
   }),
-  trading: router({
-    providers: publicProcedure.query(() => listTradingProviders()),
-    status: protectedProcedure.input(z4.object({ mode: mt5ModeSchema })).query(async ({ input }) => {
-      try {
-        return await getMt5Status(input.mode);
-      } catch (error) {
-        if (error instanceof Mt5BridgeError) throw new TRPCError3({ code: "BAD_GATEWAY", message: error.message });
-        throw error;
-      }
-    }),
-    symbols: protectedProcedure.query(async () => {
-      try {
-        return await discoverMt5Symbols();
-      } catch (error) {
-        if (error instanceof Mt5BridgeError) throw new TRPCError3({ code: "BAD_GATEWAY", message: error.message });
-        throw error;
-      }
-    }),
-    account: protectedProcedure.input(z4.object({ mode: mt5ModeSchema })).query(async ({ input }) => {
-      try {
-        return await getMt5Account(input.mode);
-      } catch (error) {
-        if (error instanceof Mt5BridgeError) throw new TRPCError3({ code: "BAD_GATEWAY", message: error.message });
-        throw error;
-      }
-    }),
-    positions: protectedProcedure.input(z4.object({ mode: mt5ModeSchema })).query(async ({ input }) => {
-      try {
-        return await getMt5Positions(input.mode);
-      } catch (error) {
-        if (error instanceof Mt5BridgeError) throw new TRPCError3({ code: "BAD_GATEWAY", message: error.message });
-        throw error;
-      }
-    }),
-    confirmLive: protectedProcedure.input(z4.object({
-      mode: z4.literal("live"),
-      symbol: z4.string().min(1).max(64),
-      side: orderSideSchema,
-      volume: z4.number().finite().positive().max(1e3),
-      sl: z4.number().finite().positive().nullable(),
-      tp: z4.number().finite().positive().nullable()
-    })).mutation(({ ctx, input }) => issueLiveConfirmation(ctx.user.openId, input)),
-    placeOrder: protectedProcedure.input(z4.object({
-      mode: mt5ModeSchema,
-      symbol: z4.string().min(1).max(64),
-      side: orderSideSchema,
-      volume: z4.number().finite().positive().max(1e3),
-      sl: z4.number().finite().positive().nullable(),
-      tp: z4.number().finite().positive().nullable(),
-      clientOrderId: z4.string().regex(/^xauterm_[a-z0-9_-]{12,80}$/),
-      liveConfirmation: z4.string().min(32).max(128).optional()
-    })).mutation(async ({ ctx, input }) => {
-      const confirmationValid = input.mode === "demo" || input.liveConfirmation !== void 0 && consumeLiveConfirmation(ctx.user.openId, input.liveConfirmation, {
-        mode: input.mode,
-        symbol: input.symbol,
-        side: input.side,
-        volume: input.volume,
-        sl: input.sl,
-        tp: input.tp
-      });
-      if (!confirmationValid) {
-        throw new TRPCError3({ code: "PRECONDITION_FAILED", message: "Konfirmasi mode Live diperlukan sebelum order." });
-      }
-      try {
-        return await placeMt5Order(input);
-      } catch (error) {
-        if (error instanceof Mt5BridgeError) throw new TRPCError3({ code: "BAD_GATEWAY", message: error.message });
-        throw error;
-      }
-    }),
-    closePosition: protectedProcedure.input(z4.object({ mode: mt5ModeSchema, ticket: z4.string().min(1).max(80), volume: z4.number().finite().positive(), liveConfirmation: z4.string().min(32).max(128).optional() })).mutation(async ({ input }) => {
-      if (input.mode === "live") {
-        throw new TRPCError3({ code: "PRECONDITION_FAILED", message: "Konfirmasi mode Live diperlukan sebelum close." });
-      }
-      try {
-        return await closeMt5Position(input.mode, input.ticket, input.volume, input.liveConfirmation);
-      } catch (error) {
-        if (error instanceof Mt5BridgeError) throw new TRPCError3({ code: "BAD_GATEWAY", message: error.message });
-        throw error;
-      }
-    })
-  }),
-  autoTrade: router({
-    status: protectedProcedure.query(({ ctx }) => getAutoTradeStatusForUser(ctx.user.openId)),
-    startDemo: protectedProcedure.input(z4.object({
-      symbol: z4.string().min(1).max(64),
-      timeframe: timeframeSchema,
-      strategy: autoTradeStrategySchema,
-      maxSpread: z4.number().finite().nonnegative().max(1e3),
-      maxPositions: z4.number().int().min(1).max(20),
-      dailyLossPct: z4.number().finite().min(0).max(100),
-      candleLimit: z4.number().int().min(60).max(2e3).optional()
-    })).mutation(({ ctx, input }) => {
-      try {
-        return startAutoTrade({ ...input, mode: "demo", ownerId: ctx.user.openId, id: `auto_${ctx.user.openId}_${input.symbol}_${input.timeframe}_${input.strategy.strategy}` });
-      } catch (error) {
-        if (error instanceof AutoTradeError) throw new TRPCError3({ code: "PRECONDITION_FAILED", message: error.message });
-        throw error;
-      }
-    }),
-    stop: protectedProcedure.input(z4.object({ id: z4.string().min(1).max(160) })).mutation(({ ctx, input }) => {
-      const result = stopAutoTradeForUser(input.id, ctx.user.openId);
-      if (!result) throw new TRPCError3({ code: "NOT_FOUND", message: "Konfigurasi auto-trade tidak ditemukan." });
-      return result;
-    })
-  }),
   direct: router({
-    overview: protectedProcedure.input(z4.object({ environment: directEnvironmentSchema })).query(async ({ ctx, input }) => {
+    overview: protectedProcedure.input(z3.object({ environment: directEnvironmentSchema })).query(async ({ ctx, input }) => {
       try {
         return await getDirectOverview(ctx.user.openId, input.environment);
       } catch (error) {
         mapDirectError(error);
       }
     }),
-    market: protectedProcedure.input(z4.object({ environment: directEnvironmentSchema })).query(async ({ input }) => {
+    market: protectedProcedure.input(z3.object({ environment: directEnvironmentSchema })).query(async ({ input }) => {
       try {
         return await getDirectMarket(input.environment);
       } catch (error) {
         mapDirectError(error);
       }
     }),
-    connect: protectedProcedure.input(z4.object({
+    connect: protectedProcedure.input(z3.object({
       environment: directEnvironmentSchema,
-      label: z4.string().trim().min(1).max(96),
-      apiKey: z4.string().trim().min(8).max(200),
-      apiSecret: z4.string().trim().min(8).max(400)
+      label: z3.string().trim().min(1).max(96),
+      apiKey: z3.string().trim().min(8).max(200),
+      apiSecret: z3.string().trim().min(8).max(400)
     })).mutation(async ({ ctx, input }) => {
       try {
         return await connectExchange({ ...input, userId: ctx.user.openId });
@@ -3124,25 +2707,25 @@ var appRouter = router({
         mapDirectError(error);
       }
     }),
-    disconnect: protectedProcedure.input(z4.object({ environment: directEnvironmentSchema })).mutation(async ({ ctx, input }) => {
+    disconnect: protectedProcedure.input(z3.object({ environment: directEnvironmentSchema })).mutation(async ({ ctx, input }) => {
       try {
         return await disconnectExchange(ctx.user.openId, input.environment);
       } catch (error) {
         mapDirectError(error);
       }
     }),
-    confirmLive: protectedProcedure.input(directOrderSchema.extend({ environment: z4.literal("live") })).mutation(({ ctx, input }) => issueDirectConfirmation(ctx.user.openId, input)),
-    placeOrder: protectedProcedure.input(directOrderSchema.extend({ liveConfirmation: z4.string().min(32).max(128).optional() })).mutation(async ({ ctx, input }) => {
+    confirmLive: protectedProcedure.input(directOrderSchema.extend({ environment: z3.literal("live") })).mutation(({ ctx, input }) => issueDirectConfirmation(ctx.user.openId, input)),
+    placeOrder: protectedProcedure.input(directOrderSchema.extend({ liveConfirmation: z3.string().min(32).max(128).optional() })).mutation(async ({ ctx, input }) => {
       try {
         return await placeOrder(ctx.user.openId, input);
       } catch (error) {
         mapDirectError(error);
       }
     }),
-    closePosition: protectedProcedure.input(z4.object({
+    closePosition: protectedProcedure.input(z3.object({
       environment: directEnvironmentSchema,
       symbol: directSymbolSchema,
-      liveConfirmation: z4.string().min(32).max(128).optional()
+      liveConfirmation: z3.string().min(32).max(128).optional()
     })).mutation(async ({ ctx, input }) => {
       try {
         return await closePosition(ctx.user.openId, input);
@@ -3164,31 +2747,31 @@ var appRouter = router({
         mapDirectError(error);
       }
     }),
-    startAuto: protectedProcedure.input(z4.object({
+    startAuto: protectedProcedure.input(z3.object({
       environment: directEnvironmentSchema,
       symbol: directSymbolSchema,
       timeframe: timeframeSchema,
       strategy: autoTradeStrategySchema,
-      maxSpread: z4.number().finite().nonnegative().max(1e3),
-      maxPositions: z4.number().int().min(1).max(10),
-      dailyLossPct: z4.number().finite().min(0).max(100),
-      riskPct: z4.number().finite().min(0.1).max(10),
-      candleLimit: z4.number().int().min(60).max(1e3).optional()
+      maxSpread: z3.number().finite().nonnegative().max(1e3),
+      maxPositions: z3.number().int().min(1).max(10),
+      dailyLossPct: z3.number().finite().min(0).max(100),
+      riskPct: z3.number().finite().min(0.1).max(10),
+      candleLimit: z3.number().int().min(60).max(1e3).optional()
     })).mutation(async ({ ctx, input }) => {
       try {
-        return await startAutoTrade2({ ...input, userId: ctx.user.openId });
+        return await startAutoTrade({ ...input, userId: ctx.user.openId });
       } catch (error) {
         mapDirectError(error);
       }
     }),
-    stopAuto: protectedProcedure.input(z4.object({ id: z4.string().min(1).max(80) })).mutation(async ({ ctx, input }) => {
+    stopAuto: protectedProcedure.input(z3.object({ id: z3.string().min(1).max(80) })).mutation(async ({ ctx, input }) => {
       try {
-        return await stopAutoTrade2(ctx.user.openId, input.id);
+        return await stopAutoTrade(ctx.user.openId, input.id);
       } catch (error) {
         mapDirectError(error);
       }
     }),
-    tickNow: protectedProcedure.input(z4.object({ id: z4.string().min(1).max(80) })).mutation(async ({ ctx, input }) => {
+    tickNow: protectedProcedure.input(z3.object({ id: z3.string().min(1).max(80) })).mutation(async ({ ctx, input }) => {
       try {
         return await tickAutoTrade({ configId: input.id, userId: ctx.user.openId });
       } catch (error) {
@@ -3197,7 +2780,7 @@ var appRouter = router({
     })
   }),
   terminal: router({
-    load: protectedProcedure.input(z4.object({ clientId: clientIdSchema }).optional()).query(async ({ ctx }) => {
+    load: protectedProcedure.input(z3.object({ clientId: clientIdSchema }).optional()).query(async ({ ctx }) => {
       const row = await getTerminalState(ctx.user.openId);
       if (!row) return null;
       try {
@@ -3210,7 +2793,7 @@ var appRouter = router({
       }
     }),
     save: protectedProcedure.input(
-      z4.object({
+      z3.object({
         clientId: clientIdSchema.optional(),
         state: jsonText(4e5)
       })
@@ -3221,31 +2804,31 @@ var appRouter = router({
   }),
   backtest: router({
     saveRun: protectedProcedure.input(
-      z4.object({
+      z3.object({
         clientId: clientIdSchema,
         strategy: strategySchema,
-        strategyLabel: z4.string().min(1).max(96),
+        strategyLabel: z3.string().min(1).max(96),
         timeframe: timeframeSchema,
-        bars: z4.number().int().min(60).max(3e3),
+        bars: z3.number().int().min(60).max(3e3),
         params: jsonText(2e4),
         metrics: jsonText(4e4),
         trades: jsonText(3e5),
         equity: jsonText(2e5),
-        netProfit: z4.number().finite().int(),
-        winRate: z4.number().finite().int().min(0).max(100)
+        netProfit: z3.number().finite().int(),
+        winRate: z3.number().finite().int().min(0).max(100)
       })
     ).mutation(async ({ ctx, input }) => {
       const id = await saveBacktestRun({ ...input, clientId: ctx.user.openId });
       return { id };
     }),
-    listRuns: protectedProcedure.input(z4.object({ clientId: clientIdSchema.optional() }).optional()).query(async ({ ctx }) => {
+    listRuns: protectedProcedure.input(z3.object({ clientId: clientIdSchema.optional() }).optional()).query(async ({ ctx }) => {
       const rows = await listBacktestRuns(ctx.user.openId);
       return rows.map((r) => ({
         ...r,
         createdAt: r.createdAt.getTime()
       }));
     }),
-    deleteRun: protectedProcedure.input(z4.object({ clientId: clientIdSchema.optional(), id: z4.number().int() })).mutation(async ({ ctx, input }) => {
+    deleteRun: protectedProcedure.input(z3.object({ clientId: clientIdSchema.optional(), id: z3.number().int() })).mutation(async ({ ctx, input }) => {
       await deleteBacktestRun(ctx.user.openId, input.id);
       return { ok: true };
     })

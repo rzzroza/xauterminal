@@ -25,21 +25,6 @@ export const ENV = {
   get forgeApiKey() {
     return process.env.MANUS_API_KEY ?? "";
   },
-  get mt5BridgeUrl() {
-    return process.env.MT5_BRIDGE_URL ?? "";
-  },
-  get mt5BridgeToken() {
-    return process.env.MT5_BRIDGE_TOKEN ?? "";
-  },
-  get cTraderClientId() {
-    return process.env.CTRADER_CLIENT_ID ?? "";
-  },
-  get cTraderClientSecret() {
-    return process.env.CTRADER_CLIENT_SECRET ?? "";
-  },
-  get cTraderRedirectUri() {
-    return process.env.CTRADER_REDIRECT_URI ?? "";
-  },
   get autoTradeWorkerEnabled() {
     return process.env.AUTO_TRADE_WORKER_ENABLED === "true";
   },

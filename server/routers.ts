@@ -12,10 +12,8 @@ import {
   saveTerminalState,
 } from "./db";
 import { getCandles, getQuote, isTimeframe } from "./market";
-import { closeMt5Position, consumeLiveConfirmation, discoverMt5Symbols, getMt5Account, getMt5Positions, getMt5Status, issueLiveConfirmation, Mt5BridgeError, mt5ModeSchema, placeMt5Order } from "./mt5";
-import { AutoTradeError, getAutoTradeStatusForUser, startAutoTrade, stopAutoTradeForUser } from "./autoTrade";
 import { transcribeAudio } from "./_core/voiceTranscription";
-import { BybitError } from "./direct/bybit";
+import { MEXCError } from "./direct/mexc";
 import {
   closePosition,
   connectExchange,
@@ -32,7 +30,6 @@ import {
   tickAutoTrade,
 } from "./direct/service";
 import { DirectStoreError } from "./direct/store";
-import { listTradingProviders } from "./providers";
 
 const timeframeSchema = z.enum(["1m", "5m", "15m", "1h"]);
 const clientIdSchema = z.string().regex(/^cli_[a-z0-9_]{8,60}$/, "clientId tidak valid");
@@ -67,7 +64,7 @@ const jsonText = (max: number) =>
   }, "payload JSON tidak valid");
 
 const directEnvironmentSchema = z.enum(["demo", "live"]);
-const directSymbolSchema = z.enum(["XAUTUSDT", "PAXGUSDT", "BTCUSDT"]);
+const directSymbolSchema = z.enum(["XAUT_USDT", "PAXG_USDT", "BTC_USDT"]);
 const directOrderSchema = z.object({
   environment: directEnvironmentSchema,
   symbol: directSymbolSchema,
@@ -81,7 +78,7 @@ function mapDirectError(error: unknown): never {
   if (error instanceof DirectTradeError || error instanceof DirectStoreError) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
   }
-  if (error instanceof BybitError) {
+  if (error instanceof MEXCError) {
     throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
   }
   throw error;
@@ -135,127 +132,6 @@ export const appRouter = router({
         const interval = isTimeframe(input.interval) ? input.interval : "5m";
         const series = await getCandles(interval, input.limit);
         return series;
-      }),
-  }),
-
-  trading: router({
-    providers: publicProcedure.query(() => listTradingProviders()),
-    status: protectedProcedure.input(z.object({ mode: mt5ModeSchema })).query(async ({ input }) => {
-      try {
-        return await getMt5Status(input.mode);
-      } catch (error) {
-        if (error instanceof Mt5BridgeError) throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
-        throw error;
-      }
-    }),
-    symbols: protectedProcedure.query(async () => {
-      try {
-        return await discoverMt5Symbols();
-      } catch (error) {
-        if (error instanceof Mt5BridgeError) throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
-        throw error;
-      }
-    }),
-    account: protectedProcedure.input(z.object({ mode: mt5ModeSchema })).query(async ({ input }) => {
-      try {
-        return await getMt5Account(input.mode);
-      } catch (error) {
-        if (error instanceof Mt5BridgeError) throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
-        throw error;
-      }
-    }),
-    positions: protectedProcedure.input(z.object({ mode: mt5ModeSchema })).query(async ({ input }) => {
-      try {
-        return await getMt5Positions(input.mode);
-      } catch (error) {
-        if (error instanceof Mt5BridgeError) throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
-        throw error;
-      }
-    }),
-    confirmLive: protectedProcedure
-      .input(z.object({
-        mode: z.literal("live"),
-        symbol: z.string().min(1).max(64),
-        side: orderSideSchema,
-        volume: z.number().finite().positive().max(1_000),
-        sl: z.number().finite().positive().nullable(),
-        tp: z.number().finite().positive().nullable(),
-      }))
-      .mutation(({ ctx, input }) => issueLiveConfirmation(ctx.user.openId, input)),
-    placeOrder: protectedProcedure
-      .input(z.object({
-        mode: mt5ModeSchema,
-        symbol: z.string().min(1).max(64),
-        side: orderSideSchema,
-        volume: z.number().finite().positive().max(1_000),
-        sl: z.number().finite().positive().nullable(),
-        tp: z.number().finite().positive().nullable(),
-        clientOrderId: z.string().regex(/^xauterm_[a-z0-9_-]{12,80}$/),
-        liveConfirmation: z.string().min(32).max(128).optional(),
-      }))
-      .mutation(async ({ ctx, input }) => {
-        const confirmationValid = input.mode === "demo" || (
-          input.liveConfirmation !== undefined &&
-          consumeLiveConfirmation(ctx.user.openId, input.liveConfirmation, {
-            mode: input.mode,
-            symbol: input.symbol,
-            side: input.side,
-            volume: input.volume,
-            sl: input.sl,
-            tp: input.tp,
-          })
-        );
-        if (!confirmationValid) {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Konfirmasi mode Live diperlukan sebelum order." });
-        }
-        try {
-          return await placeMt5Order(input);
-        } catch (error) {
-          if (error instanceof Mt5BridgeError) throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
-          throw error;
-        }
-      }),
-    closePosition: protectedProcedure
-      .input(z.object({ mode: mt5ModeSchema, ticket: z.string().min(1).max(80), volume: z.number().finite().positive(), liveConfirmation: z.string().min(32).max(128).optional() }))
-      .mutation(async ({ input }) => {
-        if (input.mode === "live") {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Konfirmasi mode Live diperlukan sebelum close." });
-        }
-        try {
-          return await closeMt5Position(input.mode, input.ticket, input.volume, input.liveConfirmation);
-        } catch (error) {
-          if (error instanceof Mt5BridgeError) throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
-          throw error;
-        }
-      }),
-  }),
-
-  autoTrade: router({
-    status: protectedProcedure.query(({ ctx }) => getAutoTradeStatusForUser(ctx.user.openId)),
-    startDemo: protectedProcedure
-      .input(z.object({
-        symbol: z.string().min(1).max(64),
-        timeframe: timeframeSchema,
-        strategy: autoTradeStrategySchema,
-        maxSpread: z.number().finite().nonnegative().max(1_000),
-        maxPositions: z.number().int().min(1).max(20),
-        dailyLossPct: z.number().finite().min(0).max(100),
-        candleLimit: z.number().int().min(60).max(2_000).optional(),
-      }))
-      .mutation(({ ctx, input }) => {
-        try {
-          return startAutoTrade({ ...input, mode: "demo", ownerId: ctx.user.openId, id: `auto_${ctx.user.openId}_${input.symbol}_${input.timeframe}_${input.strategy.strategy}` });
-        } catch (error) {
-          if (error instanceof AutoTradeError) throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
-          throw error;
-        }
-      }),
-    stop: protectedProcedure
-      .input(z.object({ id: z.string().min(1).max(160) }))
-      .mutation(({ ctx, input }) => {
-        const result = stopAutoTradeForUser(input.id, ctx.user.openId);
-        if (!result) throw new TRPCError({ code: "NOT_FOUND", message: "Konfigurasi auto-trade tidak ditemukan." });
-        return result;
       }),
   }),
 
