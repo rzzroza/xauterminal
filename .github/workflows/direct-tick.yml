@@ -1,0 +1,30 @@
+name: Direct auto-trade tick
+
+on:
+  schedule:
+    # GitHub's minimum interval is 5 minutes; runs can be delayed under load.
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: direct-auto-trade-tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call automation endpoint
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          AUTOMATION_SECRET: ${{ secrets.AUTOMATION_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$AUTOMATION_SECRET" ]; then
+            echo "APP_URL and AUTOMATION_SECRET repository secrets are required" >&2
+            exit 1
+          fi
+          curl --fail --silent --show-error --max-time 60 \
+            -X POST "${APP_URL%/}/api/automation/direct-tick" \
+            -H "x-automation-secret: $AUTOMATION_SECRET" \
+            -H "content-type: application/json"

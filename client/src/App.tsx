@@ -2,6 +2,7 @@ import { Suspense, lazy } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import LiveTrading from "@/pages/LiveTrading";
+import DirectTrading from "@/pages/DirectTrading";
 import NotFound from "@/pages/NotFound";
 import { Redirect, Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -29,6 +30,7 @@ function Router() {
           <Redirect to="/live" />
         </Route>
         <Route path="/live" component={LiveTrading} />
+        <Route path="/direct" component={DirectTrading} />
         <Route path="/backtest" component={Backtest} />
         <Route path="/404" component={NotFound} />
         <Route component={NotFound} />

@@ -1,4 +1,4 @@
-import { index, int, mediumtext, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { bigint, double, index, int, mediumtext, mysqlEnum, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 
 /**
  * Core user table backing auth flow.
@@ -72,3 +72,89 @@ export const backtestRuns = mysqlTable(
 
 export type BacktestRun = typeof backtestRuns.$inferSelect;
 export type InsertBacktestRun = typeof backtestRuns.$inferInsert;
+
+/**
+ * Direct exchange connection. API keys are sealed with AES-256-GCM on the
+ * server (see server/direct/crypto.ts); plaintext never reaches the database
+ * or the browser.
+ */
+export const exchangeAccounts = mysqlTable(
+  "exchange_accounts",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    userId: varchar("userId", { length: 64 }).notNull(),
+    exchange: varchar("exchange", { length: 32 }).notNull().default("bybit"),
+    environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
+    label: varchar("label", { length: 96 }).notNull(),
+    apiKeySealed: text("apiKeySealed").notNull(),
+    apiSecretSealed: text("apiSecretSealed").notNull(),
+    keyFingerprint: varchar("keyFingerprint", { length: 32 }).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  table => [uniqueIndex("exchange_accounts_user_env_idx").on(table.userId, table.exchange, table.environment)]
+);
+
+export type ExchangeAccount = typeof exchangeAccounts.$inferSelect;
+export type InsertExchangeAccount = typeof exchangeAccounts.$inferInsert;
+
+/** Persisted auto-trade configuration so a cron tick can resume after restarts. */
+export const directAutoConfigs = mysqlTable(
+  "direct_auto_configs",
+  {
+    id: varchar("id", { length: 80 }).primaryKey(),
+    userId: varchar("userId", { length: 64 }).notNull(),
+    exchange: varchar("exchange", { length: 32 }).notNull().default("bybit"),
+    environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
+    symbol: varchar("symbol", { length: 32 }).notNull(),
+    timeframe: varchar("timeframe", { length: 8 }).notNull(),
+    strategy: varchar("strategy", { length: 32 }).notNull(),
+    params: text("params").notNull(),
+    bars: int("bars").notNull(),
+    balance: double("balance").notNull(),
+    spread: double("spread").notNull().default(0),
+    commissionPerLot: double("commissionPerLot").notNull().default(0),
+    maxSpread: double("maxSpread").notNull(),
+    maxPositions: int("maxPositions").notNull(),
+    dailyLossPct: double("dailyLossPct").notNull(),
+    riskPct: double("riskPct").notNull(),
+    state: mysqlEnum("state", ["running", "stopped"]).notNull().default("stopped"),
+    dayKey: varchar("dayKey", { length: 10 }),
+    dayStartEquity: double("dayStartEquity"),
+    lastProcessedBar: bigint("lastProcessedBar", { mode: "number" }),
+    orderCount: int("orderCount").notNull().default(0),
+    lastOrderAt: bigint("lastOrderAt", { mode: "number" }),
+    lastTickAt: bigint("lastTickAt", { mode: "number" }),
+    lastReason: varchar("lastReason", { length: 255 }),
+    lastError: varchar("lastError", { length: 500 }),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  },
+  table => [
+    index("direct_auto_configs_user_idx").on(table.userId),
+    index("direct_auto_configs_state_idx").on(table.state),
+  ]
+);
+
+export type DirectAutoConfig = typeof directAutoConfigs.$inferSelect;
+
+/** Append-only audit log for direct exchange orders. */
+export const directOrderLogs = mysqlTable(
+  "direct_order_logs",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    userId: varchar("userId", { length: 64 }).notNull(),
+    configId: varchar("configId", { length: 80 }),
+    environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
+    symbol: varchar("symbol", { length: 32 }).notNull(),
+    side: varchar("side", { length: 8 }).notNull(),
+    qty: double("qty").notNull(),
+    stopLoss: double("stopLoss"),
+    takeProfit: double("takeProfit"),
+    exchangeOrderId: varchar("exchangeOrderId", { length: 64 }),
+    status: varchar("status", { length: 32 }).notNull(),
+    message: varchar("message", { length: 500 }),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+  },
+  table => [index("direct_order_logs_user_idx").on(table.userId, table.createdAt)]
+);

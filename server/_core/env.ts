@@ -38,4 +38,21 @@ export const ENV = {
     const value = Number(process.env.AUTO_TRADE_POLL_MS ?? 15_000);
     return Number.isFinite(value) && value >= 1_000 ? value : 15_000;
   },
+  /** Base64-encoded 32-byte key used to seal exchange API keys at rest. */
+  get exchangeEncryptionKey() {
+    return process.env.EXCHANGE_ENCRYPTION_KEY ?? "";
+  },
+  /** Live (mainnet) direct orders stay disabled unless this is explicitly true. */
+  get directLiveEnabled() {
+    return process.env.DIRECT_LIVE_ENABLED === "true";
+  },
+  /** Hard ceiling for a single direct order, in USDT notional. */
+  get directMaxNotionalUsdt() {
+    const value = Number(process.env.DIRECT_MAX_NOTIONAL_USDT ?? 100);
+    return Number.isFinite(value) && value > 0 ? value : 100;
+  },
+  /** Shared secret for the scheduler endpoint that ticks direct auto-trade. */
+  get automationSecret() {
+    return process.env.AUTOMATION_SECRET ?? "";
+  },
 };

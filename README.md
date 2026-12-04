@@ -346,7 +346,68 @@ Voice transcription tersedia melalui prosedur protected `voice.transcribe`. Audi
 
 ---
 
-## 12. Quality gates developer
+## 12. Direct trading dari HP (tanpa MT5, tanpa VPS)
+
+Halaman `/direct` mengeksekusi order langsung dari server web ke API Bybit. Tidak ada terminal MT5, bridge, atau komputer yang harus menyala: HP hanya membuka website, dan scheduler GitHub Actions memanggil tick auto-trade setiap 5 menit.
+
+```text
+HP / browser
+    │ HTTPS + session Manus
+    ▼
+XAU//TERM server (Vercel/Node)
+    │ API key terenkripsi AES-256-GCM
+    ▼
+Bybit v5 REST API (demo atau live)
+```
+
+Instrumen yang didukung: `XAUTUSDT` dan `PAXGUSDT` (emas token) serta `BTCUSDT`, semuanya perpetual USDT.
+
+### 12.1 Environment yang dibutuhkan
+
+```env
+DATABASE_URL=mysql://user:password@host:3306/xauterminal
+EXCHANGE_ENCRYPTION_KEY=<openssl rand -base64 32>
+DIRECT_LIVE_ENABLED=false
+DIRECT_MAX_NOTIONAL_USDT=100
+AUTOMATION_SECRET=<random-panjang>
+```
+
+`EXCHANGE_ENCRYPTION_KEY` wajib tetap sama; jika hilang, API key tersimpan tidak dapat dibuka dan harus dihubungkan ulang. Jalankan migrasi terbaru dari repository database (`pnpm migrate`) sebelum memakai `/direct`.
+
+### 12.2 Membuat API key Bybit
+
+Buat API key dengan izin **Read + Trade** saja, **tanpa Withdraw**. Sebaiknya pakai sub-akun khusus bot. Buka `/direct`, pilih environment, lalu simpan key. Server memvalidasi key sebelum menyimpannya dan tidak pernah mengirim secret kembali ke browser.
+
+### 12.3 Urutan uji yang aman
+
+1. Hubungkan API key **Demo** (Bybit testnet).
+2. Kirim satu market order kecil dengan SL/TP, cek posisi dan riwayat.
+3. Aktifkan auto-trade Demo, tekan **Tick sekarang**, lalu pastikan scheduler berjalan.
+4. Baru setelah stabil, siapkan API key Live di sub-akun terpisah, set `DIRECT_LIVE_ENABLED=true`, dan hubungkan lewat `/direct`.
+
+Order Live memakai nonce server 90 detik yang terikat ke symbol, side, qty, SL, dan TP, plus konfirmasi frasa di UI. Close Live juga memakai nonce.
+
+### 12.4 Scheduler tanpa VPS
+
+Workflow `.github/workflows/direct-tick.yml` memanggil endpoint `POST /api/automation/direct-tick` setiap 5 menit. Tambahkan repository secrets:
+
+```text
+APP_URL=https://domain-aplikasi-anda
+AUTOMATION_SECRET=<sama dengan environment server>
+```
+
+GitHub cron memiliki interval minimum 5 menit dan bisa terlambat saat antrean padat. Tick juga bisa dipicu manual lewat **Actions → Direct auto-trade tick → Run workflow**.
+
+### 12.5 Batas risiko
+
+- Auto-trade mengevaluasi candle tertutup dan melewati spread, max posisi, daily loss lock, serta batas notional.
+- Kill switch tersedia per konfigurasi dan langsung menghentikan order baru.
+- Semua order tercatat di `direct_order_logs`.
+- Fitur ini bukan jaminan profit; gunakan dana risiko kecil dan pahami biaya funding/fee perpetual.
+
+---
+
+## 13. Quality gates developer
 
 Sebelum commit atau deploy:
 

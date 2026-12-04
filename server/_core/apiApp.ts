@@ -5,6 +5,7 @@ import { registerOAuthRoutes } from "./oauth";
 import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
+import { registerAutomationRoutes } from "./automation";
 
 export async function createApiApp() {
   const app = express();
@@ -15,6 +16,7 @@ export async function createApiApp() {
     res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
   });
   registerOAuthRoutes(app);
+  registerAutomationRoutes(app);
 
   const rate = new Map<string, { startedAt: number; count: number }>();
   app.use("/api/trpc", (req, res, next) => {

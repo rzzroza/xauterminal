@@ -15,6 +15,23 @@ import { getCandles, getQuote, isTimeframe } from "./market";
 import { closeMt5Position, consumeLiveConfirmation, discoverMt5Symbols, getMt5Account, getMt5Positions, getMt5Status, issueLiveConfirmation, Mt5BridgeError, mt5ModeSchema, placeMt5Order } from "./mt5";
 import { AutoTradeError, getAutoTradeStatusForUser, startAutoTrade, stopAutoTradeForUser } from "./autoTrade";
 import { transcribeAudio } from "./_core/voiceTranscription";
+import { BybitError } from "./direct/bybit";
+import {
+  closePosition,
+  connectExchange,
+  DirectTradeError,
+  disconnectExchange,
+  getAutoTradeStatus as getDirectAutoStatus,
+  getDirectMarket,
+  getDirectOverview,
+  getOrderLogs,
+  issueDirectConfirmation,
+  placeOrder,
+  startAutoTrade as startDirectAuto,
+  stopAutoTrade as stopDirectAuto,
+  tickAutoTrade,
+} from "./direct/service";
+import { DirectStoreError } from "./direct/store";
 
 const timeframeSchema = z.enum(["1m", "5m", "15m", "1h"]);
 const clientIdSchema = z.string().regex(/^cli_[a-z0-9_]{8,60}$/, "clientId tidak valid");
@@ -47,6 +64,27 @@ const jsonText = (max: number) =>
       return false;
     }
   }, "payload JSON tidak valid");
+
+const directEnvironmentSchema = z.enum(["demo", "live"]);
+const directSymbolSchema = z.enum(["XAUTUSDT", "PAXGUSDT", "BTCUSDT"]);
+const directOrderSchema = z.object({
+  environment: directEnvironmentSchema,
+  symbol: directSymbolSchema,
+  side: orderSideSchema,
+  qty: z.number().finite().positive().max(1_000),
+  stopLoss: z.number().finite().positive().nullable(),
+  takeProfit: z.number().finite().positive().nullable(),
+});
+
+function mapDirectError(error: unknown): never {
+  if (error instanceof DirectTradeError || error instanceof DirectStoreError) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
+  }
+  if (error instanceof BybitError) {
+    throw new TRPCError({ code: "BAD_GATEWAY", message: error.message });
+  }
+  throw error;
+}
 
 export const appRouter = router({
   system: systemRouter,
@@ -216,6 +254,126 @@ export const appRouter = router({
         const result = stopAutoTradeForUser(input.id, ctx.user.openId);
         if (!result) throw new TRPCError({ code: "NOT_FOUND", message: "Konfigurasi auto-trade tidak ditemukan." });
         return result;
+      }),
+  }),
+
+  direct: router({
+    overview: protectedProcedure
+      .input(z.object({ environment: directEnvironmentSchema }))
+      .query(async ({ ctx, input }) => {
+        try {
+          return await getDirectOverview(ctx.user.openId, input.environment);
+        } catch (error) {
+          mapDirectError(error);
+        }
+      }),
+    market: protectedProcedure
+      .input(z.object({ environment: directEnvironmentSchema }))
+      .query(async ({ input }) => {
+        try {
+          return await getDirectMarket(input.environment);
+        } catch (error) {
+          mapDirectError(error);
+        }
+      }),
+    connect: protectedProcedure
+      .input(z.object({
+        environment: directEnvironmentSchema,
+        label: z.string().trim().min(1).max(96),
+        apiKey: z.string().trim().min(8).max(200),
+        apiSecret: z.string().trim().min(8).max(400),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          return await connectExchange({ ...input, userId: ctx.user.openId });
+        } catch (error) {
+          mapDirectError(error);
+        }
+      }),
+    disconnect: protectedProcedure
+      .input(z.object({ environment: directEnvironmentSchema }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          return await disconnectExchange(ctx.user.openId, input.environment);
+        } catch (error) {
+          mapDirectError(error);
+        }
+      }),
+    confirmLive: protectedProcedure
+      .input(directOrderSchema.extend({ environment: z.literal("live") }))
+      .mutation(({ ctx, input }) => issueDirectConfirmation(ctx.user.openId, input)),
+    placeOrder: protectedProcedure
+      .input(directOrderSchema.extend({ liveConfirmation: z.string().min(32).max(128).optional() }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          return await placeOrder(ctx.user.openId, input);
+        } catch (error) {
+          mapDirectError(error);
+        }
+      }),
+    closePosition: protectedProcedure
+      .input(z.object({
+        environment: directEnvironmentSchema,
+        symbol: directSymbolSchema,
+        liveConfirmation: z.string().min(32).max(128).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          return await closePosition(ctx.user.openId, input);
+        } catch (error) {
+          mapDirectError(error);
+        }
+      }),
+    logs: protectedProcedure.query(async ({ ctx }) => {
+      try {
+        return await getOrderLogs(ctx.user.openId);
+      } catch (error) {
+        mapDirectError(error);
+      }
+    }),
+    autoStatus: protectedProcedure.query(async ({ ctx }) => {
+      try {
+        return await getDirectAutoStatus(ctx.user.openId);
+      } catch (error) {
+        mapDirectError(error);
+      }
+    }),
+    startAuto: protectedProcedure
+      .input(z.object({
+        environment: directEnvironmentSchema,
+        symbol: directSymbolSchema,
+        timeframe: timeframeSchema,
+        strategy: autoTradeStrategySchema,
+        maxSpread: z.number().finite().nonnegative().max(1_000),
+        maxPositions: z.number().int().min(1).max(10),
+        dailyLossPct: z.number().finite().min(0).max(100),
+        riskPct: z.number().finite().min(0.1).max(10),
+        candleLimit: z.number().int().min(60).max(1_000).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          return await startDirectAuto({ ...input, userId: ctx.user.openId });
+        } catch (error) {
+          mapDirectError(error);
+        }
+      }),
+    stopAuto: protectedProcedure
+      .input(z.object({ id: z.string().min(1).max(80) }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          return await stopDirectAuto(ctx.user.openId, input.id);
+        } catch (error) {
+          mapDirectError(error);
+        }
+      }),
+    tickNow: protectedProcedure
+      .input(z.object({ id: z.string().min(1).max(80) }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          return await tickAutoTrade({ configId: input.id, userId: ctx.user.openId });
+        } catch (error) {
+          mapDirectError(error);
+        }
       }),
   }),
 

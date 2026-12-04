@@ -20,6 +20,7 @@ function Wordmark() {
 const NAV = [
   { href: "/live", label: "Live Trading", code: "01" },
   { href: "/backtest", label: "Realtime Backtest", code: "02" },
+  { href: "/direct", label: "Direct API", code: "03" },
 ];
 
 function NavTabs({ location }: { location: string }) {
