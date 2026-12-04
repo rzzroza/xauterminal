@@ -10,9 +10,8 @@ import { serveStatic, setupVite } from "./vite";
 import { startAutoTradeWorker } from "../autoTrade";
 import { ENV } from "./env";
 
-async function startServer() {
+export async function createApp(devServer?: ReturnType<typeof createServer>) {
   const app = express();
-  const server = createServer(app);
   // tRPC payloads are bounded by router schemas; keep the parser limit close to those bounds.
   app.use(express.json({ limit: "2mb" }));
   app.use(express.urlencoded({ limit: "128kb", extended: true }));
@@ -50,10 +49,19 @@ async function startServer() {
   );
   // development mode uses Vite, production mode uses static files
   if (process.env.NODE_ENV === "development") {
-    await setupVite(app, server);
+    // The dev HMR server needs the HTTP server; the server entrypoint supplies it.
+    // Serverless production functions use the already-built static fallback below.
+    await setupVite(app, devServer ?? createServer(app));
   } else {
     serveStatic(app);
   }
+  return app;
+}
+
+async function startServer() {
+  const server = createServer();
+  const app = await createApp(server);
+  server.on("request", app);
 
   const port = Number(process.env.PORT || "3000");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");
@@ -70,4 +78,6 @@ async function startServer() {
   });
 }
 
-startServer().catch(error => { console.error(error); process.exit(1); });
+if (process.env.VERCEL !== "1") {
+  startServer().catch(error => { console.error(error); process.exit(1); });
+}
