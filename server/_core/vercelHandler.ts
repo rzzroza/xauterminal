@@ -1,4 +1,4 @@
-import { createApp } from "../server/_core/index.ts";
+import { createApp } from "./index.ts";
 
 let appPromise: ReturnType<typeof createApp> | undefined;
 

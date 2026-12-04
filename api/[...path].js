@@ -1827,7 +1827,7 @@ async function createApp(devServer) {
   return app;
 }
 
-// api/[...path].ts
+// server/_core/vercelHandler.ts
 var appPromise;
 async function handler(req, res) {
   appPromise ??= createApp();
