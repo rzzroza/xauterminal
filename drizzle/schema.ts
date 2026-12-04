@@ -125,6 +125,9 @@ export const directAutoConfigs = mysqlTable(
     orderCount: int("orderCount").notNull().default(0),
     lastOrderAt: bigint("lastOrderAt", { mode: "number" }),
     lastTickAt: bigint("lastTickAt", { mode: "number" }),
+    /** Short-lived cross-instance lease; expiry allows recovery after a crash. */
+    leaseUntil: bigint("leaseUntil", { mode: "number" }),
+    leaseToken: varchar("leaseToken", { length: 64 }),
     lastReason: varchar("lastReason", { length: 255 }),
     lastError: varchar("lastError", { length: 500 }),
     createdAt: timestamp("createdAt").defaultNow().notNull(),

@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, or } from "drizzle-orm";
 import { getDb } from "../db";
 import {
   directAutoConfigs,
@@ -185,6 +185,33 @@ export async function listRunningAutoConfigs(limit = 25): Promise<DirectAutoConf
     .where(eq(directAutoConfigs.state, "running"))
     .orderBy(directAutoConfigs.updatedAt)
     .limit(limit);
+}
+
+/**
+ * Claim a config for one tick. The conditional UPDATE is the lock: it works
+ * across serverless instances and another worker can recover after expiry.
+ */
+export async function claimAutoConfig(id: string, token: string, leaseUntil: number) {
+  const db = await requireDb();
+  const result = await db
+    .update(directAutoConfigs)
+    .set({ leaseToken: token, leaseUntil })
+    .where(
+      and(
+        eq(directAutoConfigs.id, id),
+        eq(directAutoConfigs.state, "running"),
+        or(isNull(directAutoConfigs.leaseUntil), lt(directAutoConfigs.leaseUntil, Date.now()))
+      )
+    );
+  return Number((result as { affectedRows?: number }).affectedRows ?? 0) === 1;
+}
+
+export async function releaseAutoConfig(id: string, token: string) {
+  const db = await requireDb();
+  await db
+    .update(directAutoConfigs)
+    .set({ leaseToken: null, leaseUntil: null })
+    .where(and(eq(directAutoConfigs.id, id), eq(directAutoConfigs.leaseToken, token)));
 }
 
 /* -------------------------------- audit log ------------------------------- */

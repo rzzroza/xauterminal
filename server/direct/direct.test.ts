@@ -82,6 +82,15 @@ describe("direct order validation", () => {
       validateOrderShape(instrument, { side: "buy", qty: 0.01, stopLoss: null, takeProfit: null })
     ).toThrow(/Notional/);
   });
+
+  it("rejects an instrument that is not currently tradeable", () => {
+    expect(() =>
+      validateOrderShape(
+        { ...instrument, status: "PreLaunch" },
+        { side: "buy", qty: 0.01, stopLoss: null, takeProfit: null }
+      )
+    ).toThrow(/tidak sedang tradeable/);
+  });
 });
 
 describe("live gating", () => {

@@ -2,6 +2,10 @@
 
 XAU//TERM adalah terminal web untuk riset backtest dan eksekusi order broker melalui MetaTrader 5. Halaman `/live` hanya mengirim order ke akun MT5 melalui bridge yang terhubung ke terminal broker. Halaman `/backtest` tetap terpisah dan tidak pernah menjadi fallback eksekusi.
 
+Selain jalur MT5, halaman `/direct` dapat mengirim order perpetual USDT langsung ke Bybit dari server aplikasi. Jalur direct tidak memakai terminal MT5 dan dirancang agar operasi dari HP tetap berjalan ketika HP atau browser ditutup. Kode dan migration database berada di dua repository: aplikasi di [`rzzroza/xauterminal`](https://github.com/rzzroza/xauterminal), schema/migration di [`rzzroza/xauterminal-database`](https://github.com/rzzroza/xauterminal-database).
+
+> **Default keselamatan:** `DIRECT_LIVE_ENABLED=false`. Live tidak aktif secara default. Demo harus diuji dan direkonsiliasi terlebih dahulu; jangan menaruh API secret, password broker, atau secret scheduler di README, issue, screenshot, atau chat.
+
 Dokumen ini menjelaskan apa yang harus disiapkan, di mana konfigurasi diletakkan, bagaimana melakukan uji Demo, dan bagaimana mengaktifkan Live secara aman. Ikuti urutan langkahnya. Jangan melompati uji Demo.
 
 > **Status penting:** kode aplikasi dan kontrak bridge sudah tersedia, tetapi sandbox ini tidak memiliki terminal MT5, login broker, nama server broker, atau nama simbol broker Anda. Real trading baru aktif setelah bridge berjalan dan berhasil membaca akun broker. Jangan mengirim password, investor password, API token, atau data rekening ke chat.
@@ -272,7 +276,7 @@ AUTO_TRADE_POLL_MS=15000
 
 Daily loss `0` berarti disabled; gunakan nilai positif untuk lock berbasis equity awal hari. Jika bridge/network error terjadi, worker tetap running dan mencoba poll berikutnya; error konfigurasi/risk tetap ditampilkan pada status dan harus ditangani sebelum melanjutkan.
 
-Auto-trade Live sengaja fail-closed pada implementasi ini. Tombol order Live manual tetap memakai nonce confirmation, tetapi worker tidak akan mengirim order Live. Jangan mengubah guard ini hanya untuk “mencoba”; implementasikan arm berbasis nonce yang terikat konfigurasi penuh, expiry pendek, audit log, dan konfirmasi eksplisit terlebih dahulu.
+Auto-trade Live tetap fail-closed selama `DIRECT_LIVE_ENABLED` bukan string tepat `true`. Setelah flag itu diaktifkan, worker dapat mengirim order Live menggunakan risk gate, notional limit, daily-loss lock, posisi maksimum, dan lease database; ini tetap bukan jaminan profit atau eksekusi tepat waktu. Tombol order Live manual dan close Live memakai nonce confirmation. Jangan mengaktifkan flag sebelum Demo stabil, API key tanpa Withdraw siap, dan kill switch diuji.
 
 Vercel dapat dipakai untuk web/API jika seluruh endpoint bridge dapat dijangkau, tetapi jangan menyalakan worker auto-trade di Vercel tanpa bukti runtime persisten dan single-instance lease. Rekomendasi: deploy web/API di Vercel dan jalankan worker/bridge pada VM atau service persisten yang dipantau.
 
@@ -294,7 +298,7 @@ Pada UI, pilih `Live`, pilih simbol hasil discovery, masukkan side, volume, SL, 
 
 Untuk order pertama Live, gunakan volume paling kecil yang diizinkan broker. Perhatikan bahwa XAU dan BTC dapat mempunyai contract size dan margin yang sangat berbeda. Jangan menyalin lot XAU ke BTC tanpa memeriksa metadata broker.
 
-> Close posisi Live saat ini sengaja diblokir oleh server sampai ticket-bound confirmation flow tersedia. Ini fail-closed untuk mencegah penutupan Live tanpa konfirmasi yang cukup spesifik.
+> Close posisi Live memakai nonce server 90 detik yang terikat pada user, simbol, arah close, dan ukuran posisi. Jika posisi berubah sebelum nonce dipakai, server menolak request; rekonsiliasi posisi di Bybit sebelum mencoba lagi.
 
 ---
 
@@ -380,7 +384,7 @@ Buat API key dengan izin **Read + Trade** saja, **tanpa Withdraw**. Sebaiknya pa
 
 ### 12.3 Urutan uji yang aman
 
-1. Hubungkan API key **Demo** (Bybit testnet).
+1. Hubungkan API key **Demo** pada environment Demo Bybit yang sesuai dengan endpoint aplikasi.
 2. Kirim satu market order kecil dengan SL/TP, cek posisi dan riwayat.
 3. Aktifkan auto-trade Demo, tekan **Tick sekarang**, lalu pastikan scheduler berjalan.
 4. Baru setelah stabil, siapkan API key Live di sub-akun terpisah, set `DIRECT_LIVE_ENABLED=true`, dan hubungkan lewat `/direct`.
@@ -396,7 +400,7 @@ APP_URL=https://domain-aplikasi-anda
 AUTOMATION_SECRET=<sama dengan environment server>
 ```
 
-GitHub cron memiliki interval minimum 5 menit dan bisa terlambat saat antrean padat. Tick juga bisa dipicu manual lewat **Actions → Direct auto-trade tick → Run workflow**.
+GitHub cron memiliki interval minimum 5 menit dan bisa terlambat saat antrean padat; ini bukan eksekusi real-time dan tidak boleh dipakai untuk strategi scalping. Tick juga bisa dipicu manual lewat **Actions → Direct auto-trade tick → Run workflow**. Workflow dibatasi 5 menit dan endpoint harus selesai sebelum batas timeout platform deployment.
 
 ### 12.5 Batas risiko
 
@@ -404,6 +408,16 @@ GitHub cron memiliki interval minimum 5 menit dan bisa terlambat saat antrean pa
 - Kill switch tersedia per konfigurasi dan langsung menghentikan order baru.
 - Semua order tercatat di `direct_order_logs`.
 - Fitur ini bukan jaminan profit; gunakan dana risiko kecil dan pahami biaya funding/fee perpetual.
+
+### 12.6 Batas teknis dan recovery
+
+- Satu tick memproses paling banyak 25 konfigurasi running. Setiap konfigurasi memerlukan request candle, instrument/ticker, saldo, dan posisi; jangan membuat banyak konfigurasi tanpa mengukur timeout dan rate limit akun Bybit.
+- Setiap konfigurasi memperoleh **database lease 180 detik** sebelum diproses. Lease mencegah scheduler GitHub, tombol **Tick sekarang**, atau dua instance server mengirim order yang sama secara bersamaan. Jika proses mati, lease kedaluwarsa dan dapat diambil worker berikutnya.
+- Request `POST /v5/order/create` tidak di-retry otomatis. Ini disengaja: timeout tidak membuktikan order gagal dan retry buta dapat menggandakan posisi. Setelah timeout, cek posisi/riwayat Bybit dan audit log sebelum mengirim ulang.
+- Request read-only dapat gagal karena timeout, maintenance, atau rate limit Bybit. Tick berikutnya akan mencoba lagi; tidak ada jaminan setiap candle diproses tepat waktu.
+- Quantity memakai `qtyStep`, `minOrderQty`, dan `maxOrderQty` dari instrument Bybit; simbol harus berstatus `Trading`, quote harus tersedia, dan notional order tetap dibatasi `DIRECT_MAX_NOTIONAL_USDT`.
+- `EXCHANGE_ENCRYPTION_KEY` adalah kunci data-at-rest. Rotasi kunci belum otomatis: rotasi memerlukan decrypt/re-encrypt terkontrol atau semua akun exchange harus dihubungkan ulang. Backup key di secret manager, bukan GitHub.
+- Fitur yang belum didukung: withdraw, limit/conditional order umum, multi-exchange, trailing stop, auto-trade Live tanpa guard tambahan, dan jaminan eksekusi pada setiap candle.
 
 ---
 

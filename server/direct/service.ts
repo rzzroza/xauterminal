@@ -19,6 +19,7 @@ import {
 import {
   deleteExchangeAccount,
   DirectStoreError,
+  claimAutoConfig,
   getAutoConfig,
   getExchangeAccount,
   listAutoConfigs,
@@ -26,6 +27,7 @@ import {
   listExchangeAccounts,
   listRunningAutoConfigs,
   logDirectOrder,
+  releaseAutoConfig,
   saveExchangeAccount,
   updateAutoConfig,
   upsertAutoConfig,
@@ -184,6 +186,19 @@ export function validateOrderShape(
   order: Pick<OrderPayload, "side" | "qty" | "stopLoss" | "takeProfit">
 ) {
   const { qty, side, stopLoss, takeProfit } = order;
+  if (
+    instrument.status !== "Trading" ||
+    !Number.isFinite(instrument.tickSize) ||
+    instrument.tickSize <= 0 ||
+    !Number.isFinite(instrument.qtyStep) ||
+    instrument.qtyStep <= 0 ||
+    !Number.isFinite(instrument.minQty) ||
+    !Number.isFinite(instrument.maxQty) ||
+    instrument.minQty <= 0 ||
+    instrument.maxQty < instrument.minQty
+  ) {
+    throw new DirectTradeError("Instrumen exchange tidak sedang tradeable.", "INSTRUMENT_NOT_TRADEABLE");
+  }
   if (!Number.isFinite(qty) || qty <= 0) {
     throw new DirectTradeError("Quantity tidak valid.", "INVALID_QTY");
   }
@@ -565,13 +580,24 @@ export async function tickAutoTrade(options?: { configId?: string; userId?: stri
   }
   const results: { id: string; reason?: string; error?: string }[] = [];
   for (const config of configs) {
-    const patch = await tickOne(config);
-    await updateAutoConfig(config.id, patch);
-    results.push({
-      id: config.id,
-      reason: typeof patch.lastReason === "string" ? patch.lastReason : undefined,
-      error: typeof patch.lastError === "string" ? patch.lastError : undefined,
-    });
+    const leaseToken = randomUUID();
+    const claimed = await claimAutoConfig(config.id, leaseToken, Date.now() + 180_000);
+    if (!claimed) {
+      results.push({ id: config.id, reason: "tick sedang diproses worker lain" });
+      continue;
+    }
+    try {
+      const patch = await tickOne(config);
+      await updateAutoConfig(config.id, patch);
+      results.push({
+        id: config.id,
+        reason: typeof patch.lastReason === "string" ? patch.lastReason : undefined,
+        error: typeof patch.lastError === "string" ? patch.lastError : undefined,
+      });
+    } finally {
+      // Release only our lease. A late worker must not clear a newer lease.
+      await releaseAutoConfig(config.id, leaseToken);
+    }
   }
   return { processed: results.length, results };
 }

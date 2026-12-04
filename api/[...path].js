@@ -123,6 +123,9 @@ var directAutoConfigs = mysqlTable(
     orderCount: int("orderCount").notNull().default(0),
     lastOrderAt: bigint("lastOrderAt", { mode: "number" }),
     lastTickAt: bigint("lastTickAt", { mode: "number" }),
+    /** Short-lived cross-instance lease; expiry allows recovery after a crash. */
+    leaseUntil: bigint("leaseUntil", { mode: "number" }),
+    leaseToken: varchar("leaseToken", { length: 64 }),
     lastReason: varchar("lastReason", { length: 255 }),
     lastError: varchar("lastError", { length: 500 }),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
@@ -2019,7 +2022,7 @@ async function placeDirectOrder(credentials, order) {
 import { randomUUID } from "node:crypto";
 
 // server/direct/store.ts
-import { and as and2, desc as desc2, eq as eq2 } from "drizzle-orm";
+import { and as and2, desc as desc2, eq as eq2, isNull, lt, or } from "drizzle-orm";
 
 // server/direct/crypto.ts
 import { createCipheriv, createDecipheriv, createHash as createHash2, randomBytes } from "node:crypto";
@@ -2200,6 +2203,21 @@ async function listRunningAutoConfigs(limit = 25) {
   const db = await requireDb();
   return db.select().from(directAutoConfigs).where(eq2(directAutoConfigs.state, "running")).orderBy(directAutoConfigs.updatedAt).limit(limit);
 }
+async function claimAutoConfig(id, token, leaseUntil) {
+  const db = await requireDb();
+  const result = await db.update(directAutoConfigs).set({ leaseToken: token, leaseUntil }).where(
+    and2(
+      eq2(directAutoConfigs.id, id),
+      eq2(directAutoConfigs.state, "running"),
+      or(isNull(directAutoConfigs.leaseUntil), lt(directAutoConfigs.leaseUntil, Date.now()))
+    )
+  );
+  return Number(result.affectedRows ?? 0) === 1;
+}
+async function releaseAutoConfig(id, token) {
+  const db = await requireDb();
+  await db.update(directAutoConfigs).set({ leaseToken: null, leaseUntil: null }).where(and2(eq2(directAutoConfigs.id, id), eq2(directAutoConfigs.leaseToken, token)));
+}
 async function logDirectOrder(entry) {
   const db = await requireDb();
   await db.insert(directOrderLogs).values(entry);
@@ -2322,6 +2340,9 @@ function instrumentOf(instruments, symbol) {
 }
 function validateOrderShape(instrument, order) {
   const { qty, side, stopLoss, takeProfit } = order;
+  if (instrument.status !== "Trading" || !Number.isFinite(instrument.tickSize) || instrument.tickSize <= 0 || !Number.isFinite(instrument.qtyStep) || instrument.qtyStep <= 0 || !Number.isFinite(instrument.minQty) || !Number.isFinite(instrument.maxQty) || instrument.minQty <= 0 || instrument.maxQty < instrument.minQty) {
+    throw new DirectTradeError("Instrumen exchange tidak sedang tradeable.", "INSTRUMENT_NOT_TRADEABLE");
+  }
   if (!Number.isFinite(qty) || qty <= 0) {
     throw new DirectTradeError("Quantity tidak valid.", "INVALID_QTY");
   }
@@ -2648,13 +2669,23 @@ async function tickAutoTrade(options) {
   }
   const results = [];
   for (const config of configs) {
-    const patch = await tickOne(config);
-    await updateAutoConfig(config.id, patch);
-    results.push({
-      id: config.id,
-      reason: typeof patch.lastReason === "string" ? patch.lastReason : void 0,
-      error: typeof patch.lastError === "string" ? patch.lastError : void 0
-    });
+    const leaseToken = randomUUID();
+    const claimed = await claimAutoConfig(config.id, leaseToken, Date.now() + 18e4);
+    if (!claimed) {
+      results.push({ id: config.id, reason: "tick sedang diproses worker lain" });
+      continue;
+    }
+    try {
+      const patch = await tickOne(config);
+      await updateAutoConfig(config.id, patch);
+      results.push({
+        id: config.id,
+        reason: typeof patch.lastReason === "string" ? patch.lastReason : void 0,
+        error: typeof patch.lastError === "string" ? patch.lastError : void 0
+      });
+    } finally {
+      await releaseAutoConfig(config.id, leaseToken);
+    }
   }
   return { processed: results.length, results };
 }
