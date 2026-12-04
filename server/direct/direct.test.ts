@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { openSecret, sealSecret } from "./crypto";
 import { mexcSignature, roundToStep, type DirectInstrument } from "./mexc";
 import {
-  assertEnvironmentAllowed,
+  assertLiveAllowed,
   DirectTradeError,
   validateOrderShape,
 } from "./service";
@@ -27,20 +27,20 @@ const instrument: DirectInstrument = {
 describe("direct exchange secrets", () => {
   it("round-trips a secret bound to its owner", () => {
     vi.stubEnv("EXCHANGE_ENCRYPTION_KEY", randomBytes(32).toString("base64"));
-    const sealed = sealSecret("api-secret-value", "user-1:mexc:demo");
+    const sealed = sealSecret("api-secret-value", "user-1:mexc:live");
     expect(sealed).not.toContain("api-secret-value");
-    expect(openSecret(sealed, "user-1:mexc:demo")).toBe("api-secret-value");
+    expect(openSecret(sealed, "user-1:mexc:live")).toBe("api-secret-value");
   });
 
   it("rejects a secret opened with another owner or a tampered payload", () => {
     vi.stubEnv("EXCHANGE_ENCRYPTION_KEY", randomBytes(32).toString("base64"));
-    const sealed = sealSecret("api-secret-value", "user-1:mexc:demo");
-    expect(() => openSecret(sealed, "user-2:mexc:demo")).toThrow(
+    const sealed = sealSecret("api-secret-value", "user-1:mexc:live");
+    expect(() => openSecret(sealed, "user-2:mexc:live")).toThrow(
       /tidak dapat dibuka/
     );
     const parts = sealed.split(".");
     parts[3] = Buffer.from("tampered").toString("base64url");
-    expect(() => openSecret(parts.join("."), "user-1:mexc:demo")).toThrow(
+    expect(() => openSecret(parts.join("."), "user-1:mexc:live")).toThrow(
       /tidak dapat dibuka/
     );
   });
@@ -131,9 +131,8 @@ describe("direct order validation", () => {
 describe("live gating", () => {
   it("keeps mainnet disabled unless DIRECT_LIVE_ENABLED=true", () => {
     vi.stubEnv("DIRECT_LIVE_ENABLED", "");
-    expect(() => assertEnvironmentAllowed("live")).toThrow(/dinonaktifkan/);
-    expect(() => assertEnvironmentAllowed("demo")).not.toThrow();
+    expect(() => assertLiveAllowed()).toThrow(/dinonaktifkan/);
     vi.stubEnv("DIRECT_LIVE_ENABLED", "true");
-    expect(() => assertEnvironmentAllowed("live")).not.toThrow();
+    expect(() => assertLiveAllowed()).not.toThrow();
   });
 });

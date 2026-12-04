@@ -3,7 +3,9 @@ export const priceFmt = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 2,
 });
 
-export const intFmt = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 });
+export const intFmt = new Intl.NumberFormat("id-ID", {
+  maximumFractionDigits: 0,
+});
 
 export function fmtPrice(n: number | null | undefined): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return "—";
@@ -12,7 +14,10 @@ export function fmtPrice(n: number | null | undefined): string {
 
 export function fmtSigned(n: number | null | undefined, digits = 2): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return "—";
-  const s = n.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  const s = n.toLocaleString("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
   return n > 0 ? `+${s}` : s;
 }
 

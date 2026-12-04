@@ -18,12 +18,18 @@ export function Panel({
   bracket?: boolean;
 }) {
   return (
-    <section className={`panel relative ${bracket ? "corner-bracket" : ""} ${className}`}>
+    <section
+      className={`panel relative ${bracket ? "corner-bracket" : ""} ${className}`}
+    >
       {title && (
         <header className="panel-head">
           <div className="flex min-w-0 items-baseline gap-2">
             <h2 className="label text-[var(--foreground)]">{title}</h2>
-            {meta && <span className="num truncate text-[10px] text-[var(--muted-foreground)]">{meta}</span>}
+            {meta && (
+              <span className="num truncate text-[10px] text-[var(--muted-foreground)]">
+                {meta}
+              </span>
+            )}
           </div>
           {action}
         </header>
@@ -59,8 +65,14 @@ export function StatCell({
   return (
     <div className={`min-w-0 px-3 py-2 ${className}`}>
       <div className="label mb-1.5 truncate">{label}</div>
-      <div className={`num truncate text-[15px] leading-none ${toneClass}`}>{value}</div>
-      {hint && <div className="num mt-1 truncate text-[10px] text-[var(--muted-foreground)]">{hint}</div>}
+      <div className={`num truncate text-[15px] leading-none ${toneClass}`}>
+        {value}
+      </div>
+      {hint && (
+        <div className="num mt-1 truncate text-[10px] text-[var(--muted-foreground)]">
+          {hint}
+        </div>
+      )}
     </div>
   );
 }
@@ -79,7 +91,9 @@ export function Segmented<T extends string>({
   className?: string;
 }) {
   return (
-    <div className={`inline-flex items-stretch border border-[var(--hair)] ${className}`}>
+    <div
+      className={`inline-flex items-stretch border border-[var(--hair)] ${className}`}
+    >
       {options.map(o => {
         const active = o.value === value;
         return (
@@ -88,7 +102,7 @@ export function Segmented<T extends string>({
             type="button"
             onClick={() => onChange(o.value)}
             aria-pressed={active}
-            className={`num transition-colors ${size === "sm" ? "px-2.5 py-1 text-[11px]" : "px-3 py-1.5 text-[12px]"} ${
+            className={`num inline-flex items-center justify-center transition-colors ${size === "sm" ? "min-h-8 px-2.5 py-1 text-[11px]" : "min-h-10 px-3 py-1.5 text-[12px]"} ${
               active
                 ? "bg-[var(--amber)] font-semibold text-[#0a0a0a]"
                 : "text-[var(--muted-foreground)] hover:bg-white/[0.04] hover:text-[var(--foreground)]"
@@ -121,16 +135,22 @@ export function Toggle({
     >
       <span
         className={`relative h-[14px] w-[26px] border transition-colors ${
-          checked ? "border-[var(--amber)] bg-[var(--amber-soft)]" : "border-[var(--hair-strong)] bg-transparent"
+          checked
+            ? "border-[var(--amber)] bg-[var(--amber-soft)]"
+            : "border-[var(--hair-strong)] bg-transparent"
         }`}
       >
         <span
           className={`absolute top-[2px] h-[8px] w-[8px] transition-all ${
-            checked ? "left-[14px] bg-[var(--amber)]" : "left-[2px] bg-[var(--muted-foreground)]"
+            checked
+              ? "left-[14px] bg-[var(--amber)]"
+              : "left-[2px] bg-[var(--muted-foreground)]"
           }`}
         />
       </span>
-      <span className={`label ${checked ? "text-[var(--foreground)]" : ""}`}>{label}</span>
+      <span className={`label ${checked ? "text-[var(--foreground)]" : ""}`}>
+        {label}
+      </span>
     </button>
   );
 }
@@ -142,7 +162,12 @@ export function StatusPill({
   tone: "live" | "warn" | "dead";
   children: ReactNode;
 }) {
-  const color = tone === "live" ? "var(--up)" : tone === "warn" ? "var(--amber)" : "var(--down)";
+  const color =
+    tone === "live"
+      ? "var(--up)"
+      : tone === "warn"
+        ? "var(--amber)"
+        : "var(--down)";
   return (
     <span className="inline-flex items-center gap-1.5 border border-[var(--hair)] px-2 py-1">
       <span
@@ -156,10 +181,19 @@ export function StatusPill({
   );
 }
 
-export function EmptyRow({ colSpan, children }: { colSpan: number; children: ReactNode }) {
+export function EmptyRow({
+  colSpan,
+  children,
+}: {
+  colSpan: number;
+  children: ReactNode;
+}) {
   return (
     <tr>
-      <td colSpan={colSpan} className="px-3 py-6 text-center text-[12px] text-[var(--muted-foreground)]">
+      <td
+        colSpan={colSpan}
+        className="px-3 py-6 text-center text-[12px] text-[var(--muted-foreground)]"
+      >
         {children}
       </td>
     </tr>

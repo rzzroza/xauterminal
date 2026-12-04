@@ -67,7 +67,10 @@ export function useAuth(options?: UseAuthOptions) {
 
   useEffect(() => {
     try {
-      localStorage.setItem("manus-runtime-user-info", JSON.stringify(meQuery.data));
+      localStorage.setItem(
+        "manus-runtime-user-info",
+        JSON.stringify(meQuery.data)
+      );
     } catch {
       // Storage is optional; auth continues in memory-only WebViews/private mode.
     }

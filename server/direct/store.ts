@@ -71,10 +71,19 @@ export async function saveExchangeAccount(input: {
       keyFingerprint: fingerprint,
     })
     .onDuplicateKeyUpdate({
-      set: { label: input.label, apiKeySealed, apiSecretSealed, keyFingerprint: fingerprint },
+      set: {
+        label: input.label,
+        apiKeySealed,
+        apiSecretSealed,
+        keyFingerprint: fingerprint,
+      },
     });
 
-  return { label: input.label, keyFingerprint: fingerprint, environment: input.environment };
+  return {
+    label: input.label,
+    keyFingerprint: fingerprint,
+    environment: input.environment,
+  };
 }
 
 export async function getExchangeAccount(
@@ -95,7 +104,11 @@ export async function getExchangeAccount(
     .limit(1);
   const row = rows[0];
   if (!row) return null;
-  const bound = aad(row.userId, row.exchange, row.environment as DirectEnvironment);
+  const bound = aad(
+    row.userId,
+    row.exchange,
+    row.environment as DirectEnvironment
+  );
   return {
     id: row.id,
     userId: row.userId,
@@ -121,7 +134,10 @@ export async function listExchangeAccounts(userId: string) {
     .where(eq(exchangeAccounts.userId, userId));
 }
 
-export async function deleteExchangeAccount(userId: string, environment: DirectEnvironment) {
+export async function deleteExchangeAccount(
+  userId: string,
+  environment: DirectEnvironment
+) {
   const db = await requireDb();
   await db
     .delete(exchangeAccounts)
@@ -140,13 +156,16 @@ export async function upsertAutoConfig(
   values: typeof directAutoConfigs.$inferInsert
 ) {
   const db = await requireDb();
-  await db.insert(directAutoConfigs).values(values).onDuplicateKeyUpdate({
-    set: {
-      state: values.state ?? "stopped",
-      lastReason: values.lastReason ?? null,
-      lastError: null,
-    },
-  });
+  await db
+    .insert(directAutoConfigs)
+    .values(values)
+    .onDuplicateKeyUpdate({
+      set: {
+        state: values.state ?? "stopped",
+        lastReason: values.lastReason ?? null,
+        lastError: null,
+      },
+    });
 }
 
 export async function updateAutoConfig(
@@ -154,7 +173,10 @@ export async function updateAutoConfig(
   patch: Partial<typeof directAutoConfigs.$inferInsert>
 ) {
   const db = await requireDb();
-  await db.update(directAutoConfigs).set(patch).where(eq(directAutoConfigs.id, id));
+  await db
+    .update(directAutoConfigs)
+    .set(patch)
+    .where(eq(directAutoConfigs.id, id));
 }
 
 export async function getAutoConfig(id: string) {
@@ -177,7 +199,9 @@ export async function listAutoConfigs(userId: string) {
     .limit(20);
 }
 
-export async function listRunningAutoConfigs(limit = 25): Promise<DirectAutoConfig[]> {
+export async function listRunningAutoConfigs(
+  limit = 25
+): Promise<DirectAutoConfig[]> {
   const db = await requireDb();
   return db
     .select()
@@ -191,7 +215,11 @@ export async function listRunningAutoConfigs(limit = 25): Promise<DirectAutoConf
  * Claim a config for one tick. The conditional UPDATE is the lock: it works
  * across serverless instances and another worker can recover after expiry.
  */
-export async function claimAutoConfig(id: string, token: string, leaseUntil: number) {
+export async function claimAutoConfig(
+  id: string,
+  token: string,
+  leaseUntil: number
+) {
   const db = await requireDb();
   const result = await db
     .update(directAutoConfigs)
@@ -200,7 +228,10 @@ export async function claimAutoConfig(id: string, token: string, leaseUntil: num
       and(
         eq(directAutoConfigs.id, id),
         eq(directAutoConfigs.state, "running"),
-        or(isNull(directAutoConfigs.leaseUntil), lt(directAutoConfigs.leaseUntil, Date.now()))
+        or(
+          isNull(directAutoConfigs.leaseUntil),
+          lt(directAutoConfigs.leaseUntil, Date.now())
+        )
       )
     );
   return Number((result as { affectedRows?: number }).affectedRows ?? 0) === 1;
@@ -211,12 +242,16 @@ export async function releaseAutoConfig(id: string, token: string) {
   await db
     .update(directAutoConfigs)
     .set({ leaseToken: null, leaseUntil: null })
-    .where(and(eq(directAutoConfigs.id, id), eq(directAutoConfigs.leaseToken, token)));
+    .where(
+      and(eq(directAutoConfigs.id, id), eq(directAutoConfigs.leaseToken, token))
+    );
 }
 
 /* -------------------------------- audit log ------------------------------- */
 
-export async function logDirectOrder(entry: typeof directOrderLogs.$inferInsert) {
+export async function logDirectOrder(
+  entry: typeof directOrderLogs.$inferInsert
+) {
   const db = await requireDb();
   await db.insert(directOrderLogs).values(entry);
 }

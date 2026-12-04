@@ -1,4 +1,13 @@
-import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { fmtMoney, fmtTime } from "@/lib/format";
 
 type Point = { i: number; t: number; eq: number };
@@ -29,7 +38,10 @@ export default function EquityCurve({
   return (
     <div style={{ height }} className="w-full">
       <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+        <AreaChart
+          data={data}
+          margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+        >
           <defs>
             <linearGradient id="eqFill" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor={color} stopOpacity={0.28} />
@@ -39,7 +51,9 @@ export default function EquityCurve({
           <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
           <XAxis
             dataKey="t"
-            tickFormatter={(v: number) => (times ? fmtTime(v, true) : String(v))}
+            tickFormatter={(v: number) =>
+              times ? fmtTime(v, true) : String(v)
+            }
             stroke="rgba(255,255,255,0.18)"
             tick={{ fill: "#8A8F94", fontSize: 9, fontFamily: "IBM Plex Mono" }}
             minTickGap={48}
@@ -49,13 +63,19 @@ export default function EquityCurve({
           <YAxis
             domain={["auto", "auto"]}
             width={56}
-            tickFormatter={(v: number) => `$${Math.round(v).toLocaleString("en-US")}`}
+            tickFormatter={(v: number) =>
+              `$${Math.round(v).toLocaleString("en-US")}`
+            }
             stroke="rgba(255,255,255,0.18)"
             tick={{ fill: "#8A8F94", fontSize: 9, fontFamily: "IBM Plex Mono" }}
             axisLine={false}
             tickLine={false}
           />
-          <ReferenceLine y={initial} stroke="rgba(255,255,255,0.25)" strokeDasharray="3 3" />
+          <ReferenceLine
+            y={initial}
+            stroke="rgba(255,255,255,0.25)"
+            strokeDasharray="3 3"
+          />
           <Tooltip
             contentStyle={{
               background: "#0C0E0F",
@@ -64,10 +84,19 @@ export default function EquityCurve({
               fontFamily: "IBM Plex Mono",
               fontSize: 11,
             }}
-            labelFormatter={(v: number) => (times ? fmtTime(v, true) : `bar ${v}`)}
+            labelFormatter={(v: number) =>
+              times ? fmtTime(v, true) : `bar ${v}`
+            }
             formatter={(v: number) => [fmtMoney(v), "Equity"]}
           />
-          <Area type="monotone" dataKey="eq" stroke={color} strokeWidth={1.4} fill="url(#eqFill)" isAnimationActive={false} />
+          <Area
+            type="monotone"
+            dataKey="eq"
+            stroke={color}
+            strokeWidth={1.4}
+            fill="url(#eqFill)"
+            isAnimationActive={false}
+          />
         </AreaChart>
       </ResponsiveContainer>
     </div>

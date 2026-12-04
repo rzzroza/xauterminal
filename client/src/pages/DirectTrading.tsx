@@ -1,21 +1,16 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import TerminalShell from "@/components/TerminalShell";
-import {
-  EmptyRow,
-  Panel,
-  Segmented,
-  StatCell,
-  StatusPill,
-} from "@/components/ui-kit";
+import { EmptyRow, Panel, StatCell, StatusPill } from "@/components/ui-kit";
 import { trpc } from "@/lib/trpc";
 import { fmtMoney, fmtPrice, fmtTime } from "@/lib/format";
-import { DEFAULT_PARAMS, type StrategyId, type Timeframe } from "@/lib/engine";
+import {
+  DEFAULT_PARAMS,
+  type StrategyId,
+  type StrategyParams,
+  type Timeframe,
+} from "@/lib/engine";
 
-const ENVIRONMENTS: { value: "demo" | "live"; label: string }[] = [
-  { value: "demo", label: "Demo" },
-  { value: "live", label: "Live" },
-];
 const TF: { value: Timeframe; label: string }[] = [
   { value: "1m", label: "1m" },
   { value: "5m", label: "5m" },
@@ -30,45 +25,98 @@ const STRATEGIES: { value: StrategyId; label: string }[] = [
   { value: "emacross", label: "EMA Cross" },
   { value: "breakout", label: "Price Action Breakout" },
 ];
-function numeric(value: string) {
-  const parsed = Number(value.replace(",", "."));
-  return Number.isFinite(parsed) ? parsed : NaN;
+
+const th = "label whitespace-nowrap px-3 py-2 text-left font-normal";
+const td = "num whitespace-nowrap px-3 py-2 text-[11px]";
+const HANDOFF_KEY = "xauterm.autotrade.config";
+
+function isStrategy(value: unknown): value is StrategyId {
+  return STRATEGIES.some(item => item.value === value);
+}
+
+function isTimeframe(value: unknown): value is Timeframe {
+  return TF.some(item => item.value === value);
+}
+
+function readHandoff(): {
+  strategy: StrategyId;
+  timeframe: Timeframe;
+  params: StrategyParams;
+} | null {
+  try {
+    const raw = localStorage.getItem(HANDOFF_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      strategy?: unknown;
+      interval?: unknown;
+      params?: Partial<StrategyParams>;
+    };
+    if (
+      !isStrategy(parsed.strategy) ||
+      !isTimeframe(parsed.interval) ||
+      !parsed.params
+    )
+      return null;
+    const params = { ...DEFAULT_PARAMS, ...parsed.params };
+    const numeric = Object.values(params).every(
+      value => typeof value === "number" && Number.isFinite(value)
+    );
+    return numeric
+      ? { strategy: parsed.strategy, timeframe: parsed.interval, params }
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 export default function DirectTrading() {
-  const [environment, setEnvironment] = useState<"demo" | "live">("demo");
   const [label, setLabel] = useState("MEXC utama");
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
   const [symbol, setSymbol] = useState("XAUT_USDT");
   const [timeframe, setTimeframe] = useState<Timeframe>("5m");
   const [strategy, setStrategy] = useState<StrategyId>("orderflow");
+  const [params, setParams] = useState<StrategyParams>(DEFAULT_PARAMS);
+  const [handoff, setHandoff] = useState(false);
   const [riskPct, setRiskPct] = useState("0.5");
   const [dailyLossPct, setDailyLossPct] = useState("3");
   const [maxPositions, setMaxPositions] = useState("1");
 
+  useEffect(() => {
+    const saved = readHandoff();
+    if (!saved) return;
+    setStrategy(saved.strategy);
+    setTimeframe(saved.timeframe);
+    setParams(saved.params);
+    setHandoff(true);
+    localStorage.removeItem(HANDOFF_KEY);
+  }, []);
+
   const me = trpc.auth.me.useQuery();
-  const overview = trpc.direct.overview.useQuery(
-    { environment },
-    { enabled: !!me.data, refetchInterval: 5_000, retry: false }
-  );
-  const market = trpc.direct.market.useQuery(
-    { environment },
-    { enabled: !!me.data, refetchInterval: 5_000, retry: false }
-  );
+  const signedIn = Boolean(me.data);
+  const overview = trpc.direct.overview.useQuery(undefined, {
+    enabled: signedIn,
+    refetchInterval: 5_000,
+    retry: false,
+  });
+  const market = trpc.direct.market.useQuery(undefined, {
+    enabled: signedIn,
+    refetchInterval: 5_000,
+    retry: false,
+  });
   const logs = trpc.direct.logs.useQuery(undefined, {
-    enabled: !!me.data,
+    enabled: signedIn,
     refetchInterval: 10_000,
   });
   const autoStatus = trpc.direct.autoStatus.useQuery(undefined, {
-    enabled: !!me.data,
+    enabled: signedIn,
     refetchInterval: 5_000,
   });
 
   const connect = trpc.direct.connect.useMutation({
     onSuccess: result => {
       toast.success("Akun exchange terhubung", {
-        description: `${result.environment} · equity ${fmtMoney(result.equity)}`,
+        description: `${result.label} · equity ${fmtMoney(result.equity)}`,
       });
       setApiKey("");
       setApiSecret("");
@@ -87,7 +135,7 @@ export default function DirectTrading() {
   });
   const startAuto = trpc.direct.startAuto.useMutation({
     onSuccess: () => {
-      toast.success("Auto-trade direct aktif");
+      toast.success("Auto-trade Live aktif");
       void autoStatus.refetch();
     },
     onError: error =>
@@ -103,23 +151,22 @@ export default function DirectTrading() {
     () => instruments.find(item => item.symbol === symbol),
     [instruments, symbol]
   );
-  const liveBlocked = environment === "live" && !overview.data?.liveEnabled;
   const connectedAccount = overview.data?.connected ? overview.data : null;
   const connected = connectedAccount !== null;
-  const canStartAuto = environment === "demo" || connected;
+  const liveEnabled = overview.data?.liveEnabled ?? false;
   const balance = connectedAccount?.balance ?? null;
   const positions = connectedAccount?.positions ?? [];
   const accountLabel = connectedAccount?.label ?? "";
   const accountFingerprint = connectedAccount?.keyFingerprint ?? "";
+  const canStart = connected && liveEnabled;
 
   const startConfiguredAuto = () => {
     startAuto.mutate({
-      environment,
       symbol: symbol as "XAUT_USDT" | "PAXG_USDT" | "BTC_USDT",
       timeframe,
       strategy: {
         strategy,
-        params: DEFAULT_PARAMS,
+        params,
         interval: timeframe,
         bars: 240,
         balance: balance?.equity ?? 1_000,
@@ -138,30 +185,39 @@ export default function DirectTrading() {
 
   return (
     <TerminalShell>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border border-[var(--hair)] bg-[var(--panel)] px-3 py-2">
-        <div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border border-[var(--hair)] bg-[var(--panel)] px-3 py-2.5">
+        <div className="min-w-0">
           <div className="num text-[12px] tracking-[0.18em] text-[var(--amber)]">
-            MEXC AUTO-TRADE
+            MEXC AUTO-TRADE · LIVE
           </div>
-          <div className="label mt-1">
-            Strategi berjalan pada candle tertutup. API key terenkripsi di
-            server; Demo adalah paper trading tanpa order MEXC; Live tetap
-            dikunci.
-          </div>
+          <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted-foreground)]">
+            Strategi berjalan pada candle tertutup. API key disimpan terenkripsi
+            di server; tidak ada buy/sell manual.
+          </p>
+          {handoff && (
+            <p className="mt-1 text-[10px] leading-relaxed text-[var(--amber)]">
+              Konfigurasi dari Backtest diterapkan: {strategy} · {timeframe}.
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <StatusPill tone={connected ? "live" : "dead"}>
             {connected ? "exchange connected" : "belum terhubung"}
           </StatusPill>
-          {environment === "live" && (
-            <StatusPill tone={overview.data?.liveEnabled ? "warn" : "dead"}>
-              {overview.data?.liveEnabled
-                ? "live diizinkan server"
-                : "live diblokir server"}
-            </StatusPill>
-          )}
+          <StatusPill tone={liveEnabled ? "warn" : "dead"}>
+            {liveEnabled ? "live diizinkan server" : "live diblokir server"}
+          </StatusPill>
         </div>
       </div>
+
+      {!signedIn && !me.isLoading && (
+        <div
+          role="alert"
+          className="mb-3 border border-[var(--hair)] bg-[var(--panel)] px-3 py-2 text-[11px] text-[var(--muted-foreground)]"
+        >
+          Masuk ke aplikasi untuk menghubungkan akun dan mengelola auto-trade.
+        </div>
+      )}
 
       {(overview.isError ||
         market.isError ||
@@ -198,23 +254,17 @@ export default function DirectTrading() {
           <Panel
             title="Pasar exchange"
             meta={`${instruments.length} instrumen`}
-            action={
-              <Segmented
-                options={ENVIRONMENTS}
-                value={environment}
-                onChange={setEnvironment}
-              />
-            }
             bodyClassName="overflow-x-auto scroll-thin"
           >
-            <table className="w-full min-w-[560px] border-collapse">
+            <table className="w-full min-w-[330px] border-collapse">
               <thead>
-                <tr className="border-b border-[var(--hair)] text-left">
-                  {["Symbol", "Status", "Bid", "Ask", "Step", "Min"].map(h => (
-                    <th key={h} className="label px-3 py-2 font-normal">
-                      {h}
-                    </th>
-                  ))}
+                <tr className="border-b border-[var(--hair)]">
+                  <th className={th}>Symbol</th>
+                  <th className={`${th} hidden sm:table-cell`}>Status</th>
+                  <th className={th}>Bid</th>
+                  <th className={th}>Ask</th>
+                  <th className={`${th} hidden sm:table-cell`}>Step</th>
+                  <th className={`${th} hidden sm:table-cell`}>Min</th>
                 </tr>
               </thead>
               <tbody>
@@ -239,7 +289,7 @@ export default function DirectTrading() {
                     className={`border-b border-[var(--hair)] last:border-0 ${item.symbol === symbol ? "bg-[var(--amber-soft)]" : ""}`}
                     aria-selected={item.symbol === symbol}
                   >
-                    <td className="px-3 py-2">
+                    <td className={td}>
                       <button
                         type="button"
                         className="min-h-9 text-left"
@@ -249,17 +299,17 @@ export default function DirectTrading() {
                         {item.assetClass.toUpperCase()} · {item.symbol}
                       </button>
                     </td>
-                    <td className="num px-3 py-2 text-[11px]">{item.status}</td>
-                    <td className="num px-3 py-2 text-[11px]">
-                      {fmtPrice(item.bid)}
+                    <td className={`${td} hidden sm:table-cell`}>
+                      {item.status}
                     </td>
-                    <td className="num px-3 py-2 text-[11px]">
-                      {fmtPrice(item.ask)}
-                    </td>
-                    <td className="num px-3 py-2 text-[11px]">
+                    <td className={td}>{fmtPrice(item.bid)}</td>
+                    <td className={td}>{fmtPrice(item.ask)}</td>
+                    <td className={`${td} hidden sm:table-cell`}>
                       {item.qtyStep}
                     </td>
-                    <td className="num px-3 py-2 text-[11px]">{item.minQty}</td>
+                    <td className={`${td} hidden sm:table-cell`}>
+                      {item.minQty}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -271,14 +321,15 @@ export default function DirectTrading() {
             meta={`${positions.length} posisi`}
             bodyClassName="overflow-x-auto scroll-thin"
           >
-            <table className="w-full min-w-[640px] border-collapse">
+            <table className="w-full min-w-[330px] border-collapse">
               <thead>
-                <tr className="border-b border-[var(--hair)] text-left">
-                  {["Symbol", "Side", "Size", "Entry", "Mark", "P/L"].map(h => (
-                    <th key={h} className="label px-3 py-2 font-normal">
-                      {h}
-                    </th>
-                  ))}
+                <tr className="border-b border-[var(--hair)]">
+                  <th className={th}>Symbol</th>
+                  <th className={th}>Side</th>
+                  <th className={`${th} hidden sm:table-cell`}>Size</th>
+                  <th className={th}>Entry</th>
+                  <th className={`${th} hidden sm:table-cell`}>Mark</th>
+                  <th className={th}>P/L</th>
                 </tr>
               </thead>
               <tbody>
@@ -292,23 +343,17 @@ export default function DirectTrading() {
                     key={`${position.symbol}-${position.side}`}
                     className="border-b border-[var(--hair)] last:border-0"
                   >
-                    <td className="num px-3 py-2 text-[11px]">
-                      {position.symbol}
-                    </td>
-                    <td className="num px-3 py-2 text-[11px]">
-                      {position.side.toUpperCase()}
-                    </td>
-                    <td className="num px-3 py-2 text-[11px]">
+                    <td className={td}>{position.symbol}</td>
+                    <td className={td}>{position.side.toUpperCase()}</td>
+                    <td className={`${td} hidden sm:table-cell`}>
                       {position.size}
                     </td>
-                    <td className="num px-3 py-2 text-[11px]">
-                      {fmtPrice(position.entryPrice)}
-                    </td>
-                    <td className="num px-3 py-2 text-[11px]">
+                    <td className={td}>{fmtPrice(position.entryPrice)}</td>
+                    <td className={`${td} hidden sm:table-cell`}>
                       {fmtPrice(position.markPrice)}
                     </td>
                     <td
-                      className={`num px-3 py-2 text-[11px] ${position.unrealisedPnl >= 0 ? "text-[var(--up)]" : "text-[var(--down)]"}`}
+                      className={`${td} ${position.unrealisedPnl >= 0 ? "text-[var(--up)]" : "text-[var(--down)]"}`}
                     >
                       {fmtMoney(position.unrealisedPnl)}
                     </td>
@@ -323,44 +368,34 @@ export default function DirectTrading() {
             meta="audit server"
             bodyClassName="overflow-x-auto scroll-thin"
           >
-            <table className="w-full min-w-[640px] border-collapse">
+            <table className="w-full min-w-[340px] border-collapse">
               <thead>
-                <tr className="border-b border-[var(--hair)] text-left">
-                  {[
-                    "Waktu",
-                    "Env",
-                    "Symbol",
-                    "Side",
-                    "Qty",
-                    "Status",
-                    "Order ID",
-                  ].map(h => (
-                    <th key={h} className="label px-3 py-2 font-normal">
-                      {h}
-                    </th>
-                  ))}
+                <tr className="border-b border-[var(--hair)]">
+                  <th className={th}>Waktu</th>
+                  <th className={th}>Symbol</th>
+                  <th className={th}>Side</th>
+                  <th className={`${th} hidden sm:table-cell`}>Qty</th>
+                  <th className={th}>Status</th>
+                  <th className={`${th} hidden sm:table-cell`}>Order ID</th>
                 </tr>
               </thead>
               <tbody>
                 {(logs.data ?? []).length === 0 && (
-                  <EmptyRow colSpan={7}>Belum ada order tercatat.</EmptyRow>
+                  <EmptyRow colSpan={6}>Belum ada order tercatat.</EmptyRow>
                 )}
                 {(logs.data ?? []).map(log => (
                   <tr
                     key={log.id}
                     className="border-b border-[var(--hair)] last:border-0"
                   >
-                    <td className="num px-3 py-2 text-[11px]">
+                    <td className={td}>
                       {fmtTime(new Date(log.createdAt).getTime())}
                     </td>
-                    <td className="num px-3 py-2 text-[11px]">
-                      {log.environment}
-                    </td>
-                    <td className="num px-3 py-2 text-[11px]">{log.symbol}</td>
-                    <td className="num px-3 py-2 text-[11px]">{log.side}</td>
-                    <td className="num px-3 py-2 text-[11px]">{log.qty}</td>
-                    <td className="num px-3 py-2 text-[11px]">{log.status}</td>
-                    <td className="num px-3 py-2 text-[11px]">
+                    <td className={td}>{log.symbol}</td>
+                    <td className={td}>{log.side}</td>
+                    <td className={`${td} hidden sm:table-cell`}>{log.qty}</td>
+                    <td className={td}>{log.status}</td>
+                    <td className={`${td} hidden sm:table-cell`}>
                       {log.exchangeOrderId ?? "—"}
                     </td>
                   </tr>
@@ -374,9 +409,7 @@ export default function DirectTrading() {
           <Panel
             title="Akun exchange"
             meta={
-              connected
-                ? `${accountLabel} · ${accountFingerprint}`
-                : environment.toUpperCase()
+              connected ? `${accountLabel} · ${accountFingerprint}` : "LIVE"
             }
           >
             {connected && balance ? (
@@ -398,25 +431,18 @@ export default function DirectTrading() {
                     type="button"
                     className="btn-ghost w-full py-2 text-[11px]"
                     disabled={disconnect.isPending}
-                    onClick={() => disconnect.mutate({ environment })}
+                    onClick={() => disconnect.mutate()}
                   >
-                    Lepas akun {environment}
+                    Lepas akun
                   </button>
                 </div>
               </>
-            ) : environment === "demo" ? (
-              <div className="p-3">
-                <p className="label leading-relaxed">
-                  Mode Demo adalah <b>paper trading internal</b>. Tidak
-                  membutuhkan API key dan tidak pernah mengirim order ke MEXC.
-                </p>
-              </div>
             ) : (
               <div className="space-y-2 p-3">
-                <p className="label leading-relaxed">
-                  Untuk Live, gunakan API key MEXC tanpa izin Withdraw. Live
-                  tetap diblokir server sampai DIRECT_LIVE_ENABLED diaktifkan
-                  secara sadar.
+                <p className="text-[11px] leading-relaxed text-[var(--muted-foreground)]">
+                  Gunakan API key MEXC tanpa izin Withdraw. Kredensial
+                  divalidasi sebelum disimpan dan tidak pernah ditampilkan
+                  kembali.
                 </p>
                 <label className="block">
                   <span className="label mb-1 block">Label</span>
@@ -424,6 +450,7 @@ export default function DirectTrading() {
                     className="field w-full"
                     value={label}
                     onChange={event => setLabel(event.target.value)}
+                    autoComplete="off"
                   />
                 </label>
                 <label className="block">
@@ -449,18 +476,14 @@ export default function DirectTrading() {
                   type="button"
                   className="btn-amber w-full py-2.5 disabled:opacity-40"
                   disabled={
-                    !me.data ||
+                    !signedIn ||
                     connect.isPending ||
                     apiKey.length < 8 ||
                     apiSecret.length < 8
                   }
-                  onClick={() =>
-                    connect.mutate({ environment, label, apiKey, apiSecret })
-                  }
+                  onClick={() => connect.mutate({ label, apiKey, apiSecret })}
                 >
-                  {connect.isPending
-                    ? "Memvalidasi…"
-                    : `Hubungkan ${environment}`}
+                  {connect.isPending ? "Memvalidasi…" : "Hubungkan akun"}
                 </button>
                 <p className="num text-[9px] leading-relaxed text-[var(--muted-foreground)]">
                   Secret dienkripsi AES-256-GCM di server. Setelah tersimpan,
@@ -538,15 +561,24 @@ export default function DirectTrading() {
               <button
                 type="button"
                 className="btn-amber w-full py-2.5 disabled:opacity-40"
-                disabled={!canStartAuto || startAuto.isPending || liveBlocked}
+                disabled={!canStart || startAuto.isPending}
                 onClick={startConfiguredAuto}
               >
-                START auto-trade {environment}
+                START AUTO-TRADE LIVE
               </button>
+              {!liveEnabled && (
+                <p className="text-[10px] leading-relaxed text-[var(--muted-foreground)]">
+                  START aktif setelah server diizinkan dengan{" "}
+                  <span className="num text-[var(--foreground)]">
+                    DIRECT_LIVE_ENABLED=true
+                  </span>
+                  .
+                </p>
+              )}
               <p className="num text-[9px] leading-relaxed text-[var(--muted-foreground)]">
-                Demo berjalan sebagai paper trade internal; Live hanya berjalan
-                melalui scheduler server pada candle tertutup. Butuh
-                AUTOMATION_SECRET + workflow GitHub Actions 5 menit.
+                Live hanya berjalan melalui scheduler server pada candle
+                tertutup. Butuh AUTOMATION_SECRET + workflow GitHub Actions
+                setiap 5 menit.
               </p>
               {(autoStatus.data ?? []).length === 0 && (
                 <p className="label">Belum ada konfigurasi auto-trade.</p>
@@ -558,8 +590,7 @@ export default function DirectTrading() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="num text-[10px]">
-                      {config.environment} · {config.symbol} ·{" "}
-                      {config.timeframe}
+                      {config.symbol} · {config.timeframe}
                     </span>
                     <span
                       className="label"
@@ -573,7 +604,7 @@ export default function DirectTrading() {
                       {config.state}
                     </span>
                   </div>
-                  <div className="mt-1 text-[10px] text-[var(--muted-foreground)]">
+                  <div className="mt-1 text-[10px] leading-relaxed text-[var(--muted-foreground)]">
                     {config.lastError ?? config.lastReason ?? "menunggu tick"} ·
                     order {config.orderCount}
                   </div>

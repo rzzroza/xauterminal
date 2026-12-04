@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PARAMS, buildStrategySignals, type Candle } from "../client/src/lib/engine";
+import {
+  DEFAULT_PARAMS,
+  buildStrategySignals,
+  type Candle,
+} from "../client/src/lib/engine";
 
-function candles(values: Array<[number, number, number, number, number]>, start = Date.UTC(2026, 0, 1, 7)) {
-  return values.map(([o, h, l, c, v], i): Candle => ({ t: start + i * 300_000, o, h, l, c, v }));
+function candles(
+  values: Array<[number, number, number, number, number]>,
+  start = Date.UTC(2026, 0, 1, 7)
+) {
+  return values.map(
+    ([o, h, l, c, v], i): Candle => ({ t: start + i * 300_000, o, h, l, c, v })
+  );
 }
 
 const config = {
@@ -17,7 +26,10 @@ const config = {
 
 describe("Liquidity Sweep + MSS engine", () => {
   it("fails closed when there are not enough candles", () => {
-    const signals = buildStrategySignals(candles([[100, 101, 99, 100, 1]]), config);
+    const signals = buildStrategySignals(
+      candles([[100, 101, 99, 100, 1]]),
+      config
+    );
     expect(signals.every(signal => signal === null)).toBe(true);
   });
 
@@ -27,7 +39,11 @@ describe("Liquidity Sweep + MSS engine", () => {
     rows.push([100, 101, 95, 99.5, 1]);
     rows.push([99.5, 100, 98, 99, 1]);
     rows.push([99, 99.5, 97, 98, 1]);
-    expect(buildStrategySignals(candles(rows), config).every(signal => signal === null)).toBe(true);
+    expect(
+      buildStrategySignals(candles(rows), config).every(
+        signal => signal === null
+      )
+    ).toBe(true);
   });
 
   it("keeps every buy signal's stop below entry and target above entry", () => {

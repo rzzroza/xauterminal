@@ -45,10 +45,10 @@ export class DirectTradeError extends Error {
   }
 }
 
-export function assertEnvironmentAllowed(environment: DirectEnvironment) {
-  if (environment === "live" && !ENV.directLiveEnabled) {
+export function assertLiveAllowed() {
+  if (!ENV.directLiveEnabled) {
     throw new DirectTradeError(
-      "Trading Live direct dinonaktifkan. Aktifkan DIRECT_LIVE_ENABLED=true hanya setelah uji Demo stabil.",
+      "Trading Live direct dinonaktifkan. Aktifkan DIRECT_LIVE_ENABLED=true hanya setelah audit dan uji selesai.",
       "LIVE_DISABLED"
     );
   }
@@ -72,7 +72,6 @@ function credentialsOf(
 
 export async function connectExchange(input: {
   userId: string;
-  environment: DirectEnvironment;
   label: string;
   apiKey: string;
   apiSecret: string;
@@ -80,7 +79,7 @@ export async function connectExchange(input: {
   const credentials = {
     apiKey: input.apiKey.trim(),
     apiSecret: input.apiSecret.trim(),
-    environment: input.environment,
+    environment: "live" as const,
   };
   if (credentials.apiKey.length < 8 || credentials.apiSecret.length < 8) {
     throw new DirectTradeError(
@@ -93,39 +92,33 @@ export async function connectExchange(input: {
   await saveExchangeAccount({
     userId: input.userId,
     exchange: "mexc",
-    environment: input.environment,
+    environment: "live",
     label: input.label,
     apiKey: credentials.apiKey,
     apiSecret: credentials.apiSecret,
   });
   return {
-    environment: input.environment,
+    environment: "live" as const,
     label: input.label,
     equity: account.equity,
     availableBalance: account.availableBalance,
   };
 }
 
-export async function disconnectExchange(
-  userId: string,
-  environment: DirectEnvironment
-) {
-  await deleteExchangeAccount(userId, environment);
+export async function disconnectExchange(userId: string) {
+  await deleteExchangeAccount(userId, "live");
   return { ok: true };
 }
 
-export async function getDirectOverview(
-  userId: string,
-  environment: DirectEnvironment
-) {
+export async function getDirectOverview(userId: string) {
   const [accounts, account] = await Promise.all([
     listExchangeAccounts(userId),
-    getExchangeAccount(userId, environment).catch(() => null),
+    getExchangeAccount(userId, "live").catch(() => null),
   ]);
   if (!account) {
     return {
       connected: false as const,
-      environment,
+      environment: "live" as const,
       liveEnabled: ENV.directLiveEnabled,
       accounts,
     };
@@ -137,7 +130,7 @@ export async function getDirectOverview(
   ]);
   return {
     connected: true as const,
-    environment,
+    environment: "live" as const,
     liveEnabled: ENV.directLiveEnabled,
     label: account.label,
     keyFingerprint: account.keyFingerprint,
@@ -147,8 +140,8 @@ export async function getDirectOverview(
   };
 }
 
-export async function getDirectMarket(environment: DirectEnvironment) {
-  return getDirectInstruments(environment);
+export async function getDirectMarket() {
+  return getDirectInstruments();
 }
 
 /* ----------------------------- order safety ------------------------------- */
@@ -250,7 +243,6 @@ export async function getOrderLogs(userId: string) {
 
 export type AutoTradeStartInput = {
   userId: string;
-  environment: DirectEnvironment;
   symbol: string;
   timeframe: Timeframe;
   strategy: BacktestConfig;
@@ -262,19 +254,17 @@ export type AutoTradeStartInput = {
 };
 
 export async function startAutoTrade(input: AutoTradeStartInput) {
-  assertEnvironmentAllowed(input.environment);
-  if (input.environment === "live") {
-    const account = await getExchangeAccount(input.userId, input.environment);
-    credentialsOf(account);
-  }
+  assertLiveAllowed();
+  const account = await getExchangeAccount(input.userId, "live");
+  credentialsOf(account);
   const symbol = normalizeMexcSymbol(input.symbol);
-  const configKey = `${input.userId}:mexc:${input.environment}:${symbol}:${input.timeframe}`;
+  const configKey = `${input.userId}:mexc:live:${symbol}:${input.timeframe}`;
   const id = `direct_${createHash("sha256").update(configKey).digest("hex")}`;
   await upsertAutoConfig({
     id,
     userId: input.userId,
     exchange: "mexc",
-    environment: input.environment,
+    environment: "live",
     symbol,
     timeframe: input.timeframe,
     strategy: input.strategy.strategy,
@@ -349,22 +339,15 @@ async function tickOne(config: DirectAutoConfig) {
     lastError: null,
   };
   try {
-    if (config.environment === "live" && !ENV.directLiveEnabled) {
+    if (!ENV.directLiveEnabled) {
       patch.lastReason = "Live direct dinonaktifkan server";
       return patch;
     }
-    const paper = config.environment === "demo";
-    const account = paper
-      ? null
-      : await getExchangeAccount(
-          config.userId,
-          config.environment as DirectEnvironment
-        );
-    const credentials = paper ? null : credentialsOf(account);
+    const account = await getExchangeAccount(config.userId, "live");
+    const credentials = credentialsOf(account);
     const timeframe = config.timeframe as Timeframe;
 
     const candles = await getDirectCandles(
-      paper ? "demo" : credentials!.environment,
       config.symbol,
       timeframe,
       config.bars
@@ -390,9 +373,7 @@ async function tickOne(config: DirectAutoConfig) {
       return patch;
     }
 
-    const instruments = await getDirectInstruments(
-      paper ? "demo" : credentials!.environment
-    );
+    const instruments = await getDirectInstruments();
     const instrument = instruments.find(
       item => item.symbol === normalizeMexcSymbol(config.symbol)
     );
@@ -416,12 +397,10 @@ async function tickOne(config: DirectAutoConfig) {
       return patch;
     }
 
-    const [balance, positions] = paper
-      ? ([{ equity: config.balance }, []] as const)
-      : await Promise.all([
-          getDirectAccount(credentials!),
-          getDirectPositions(credentials!, config.symbol),
-        ]);
+    const [balance, positions] = await Promise.all([
+      getDirectAccount(credentials),
+      getDirectPositions(credentials, config.symbol),
+    ]);
     const dayKey = new Date().toISOString().slice(0, 10);
     let dayStartEquity = config.dayStartEquity;
     if (config.dayKey !== dayKey || dayStartEquity === null) {
@@ -456,16 +435,14 @@ async function tickOne(config: DirectAutoConfig) {
       0,
       36
     );
-    const result = paper
-      ? { orderId: orderLinkId }
-      : await placeDirectOrder(credentials!, {
-          symbol: config.symbol,
-          side: signal.side,
-          qty: validated.qty,
-          stopLoss: signal.stop,
-          takeProfit: signal.target,
-          orderLinkId,
-        });
+    const result = await placeDirectOrder(credentials, {
+      symbol: config.symbol,
+      side: signal.side,
+      qty: validated.qty,
+      stopLoss: signal.stop,
+      takeProfit: signal.target,
+      orderLinkId,
+    });
     // Advance the deterministic bar cursor immediately after the broker
     // response. Audit logging must not cause the same order to be submitted
     // again on the next tick.
@@ -482,14 +459,10 @@ async function tickOne(config: DirectAutoConfig) {
       stopLoss: signal.stop,
       takeProfit: signal.target,
       exchangeOrderId: result.orderId,
-      status: paper ? "paper" : "submitted",
-      message: paper
-        ? "paper trade; tidak ada order dikirim ke MEXC"
-        : "auto-trade",
+      status: "submitted",
+      message: "auto-trade",
     });
-    patch.lastReason = paper
-      ? `paper ${signal.side} ${qty} dicatat; tidak dikirim ke MEXC`
-      : `order ${signal.side} ${qty} dikirim`;
+    patch.lastReason = `order ${signal.side} ${qty} dikirim`;
     return patch;
   } catch (error) {
     patch.lastError =

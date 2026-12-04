@@ -9,7 +9,7 @@ XAU//TERM adalah aplikasi web mobile-first untuk backtest strategi dan auto-trad
 
 Backtest tersedia untuk strategi Liquidity Sweep + MSS/Order Flow dan strategi lain yang tercantum di UI. Direct trading menggunakan adapter MEXC Futures server-side dengan signing HMAC-SHA256, discovery kontrak, candle, quote, akun, posisi, market order, reduce-only close, SL/TP, idempotency `externalOid`, validasi precision, batas notional, audit log, lease tick, dan kill switch.
 
-Mode Demo dan Live adalah safety mode aplikasi. Keduanya memakai API MEXC yang dikonfigurasi pada akun masing-masing; mode Demo bukan fake fill atau endpoint simulasi yang diklaim tersedia oleh MEXC. Live selalu nonaktif jika `DIRECT_LIVE_ENABLED` bukan `true`, dan order Live tetap memerlukan konfirmasi nonce satu kali. Kode belum boleh dianggap live-ready hanya karena build lulus: validasi end-to-end harus dilakukan dengan akun MEXC Demo yang aman, permission yang benar, serta rekonsiliasi posisi dan order.
+Direct trading hanya memiliki satu mode: **Live**. Tidak ada mode Demo, paper trading, atau tombol buy/sell manual. Order hanya dapat dikirim oleh worker auto-trade server-side pada candle tertutup setelah START, dan tetap diblokir kecuali `DIRECT_LIVE_ENABLED=true`. Kode belum boleh dianggap live-ready hanya karena build lulus: validasi end-to-end harus dilakukan dengan akun MEXC yang aman, permission yang benar, serta rekonsiliasi posisi dan order.
 
 Tidak ada login broker Valetax, MT4, MT5, cTrader, atau Bybit di jalur produk aktif. Login aplikasi memakai session aplikasi; login trading dilakukan dengan menyimpan API key dan API secret MEXC pada server. Jangan mengirim credential melalui chat, issue, screenshot, atau commit.
 
@@ -18,10 +18,10 @@ Tidak ada login broker Valetax, MT4, MT5, cTrader, atau Bybit di jalur produk ak
 1. Login ke aplikasi.
 2. Buka **Backtest**, pilih timeframe dan strategi, lalu pastikan hasil entry, exit, risk, dan statistik masuk akal.
 3. Buat API key MEXC dengan izin **Read + Trade** saja. Matikan **Withdraw** dan gunakan IP binding jika deployment memiliki IP egress yang stabil.
-4. Buka **Auto-trade**, pilih environment `demo`, lalu masukkan API key dan secret. Server memvalidasi credential sebelum menyimpannya dan mengenkripsi secret dengan AES-256-GCM.
-5. Pastikan balance, quote, kontrak `XAUT_USDT`, posisi, dan order Demo dapat direkonsiliasi pada akun MEXC.
-6. Aktifkan strategi auto-trade dengan batas risk, daily loss, max positions, dan spread. Scheduler harus memanggil tick pada runtime persisten atau workflow terjadwal.
-7. Hanya setelah uji Demo stabil, konfigurasi Live dapat diaktifkan secara sadar. Live harus diaktifkan melalui environment server, bukan dari browser.
+4. Buka **Auto-trade (Live)**, lalu masukkan API key dan secret. Server memvalidasi credential sebelum menyimpannya dan mengenkripsi secret dengan AES-256-GCM.
+5. Pastikan balance, quote, kontrak `XAUT_USDT`, posisi, dan riwayat order dapat direkonsiliasi pada akun MEXC.
+6. Tekan START dengan batas risk, daily loss, max positions, dan spread. Scheduler memanggil tick pada runtime persisten atau workflow terjadwal; STOP tersedia kapan saja.
+7. Live hanya aktif jika `DIRECT_LIVE_ENABLED=true` dipasang secara sadar di environment server, bukan dari browser.
 
 ## Arsitektur
 
@@ -84,9 +84,9 @@ Schema dan migration database dikelola pada repository terpisah. Pastikan schema
 
 ## Batasan dan checklist produksi
 
-MEXC Futures API permission, KYC, regional availability, kontrak, leverage, position mode, rate limit, dan IP binding dapat berbeda menurut akun. Adapter menggunakan one-way position mode untuk reduce-only close; konfigurasi akun harus sesuai sebelum Demo. Contract detail MEXC menjadi sumber precision dan batas volume; jangan menebak step quantity atau price.
+MEXC Futures API permission, KYC, regional availability, kontrak, leverage, position mode, rate limit, dan IP binding dapat berbeda menurut akun. Adapter menggunakan one-way position mode untuk reduce-only close; konfigurasi akun harus sesuai sebelum Live. Contract detail MEXC menjadi sumber precision dan batas volume; jangan menebak step quantity atau price.
 
-Sebelum Live, verifikasi secara manual bahwa API key tidak memiliki Withdraw, IP binding benar, `XAUT_USDT` aktif, balance dan posisi yang dibaca website sama dengan MEXC, order Demo menerima SL/TP yang diharapkan, close tidak membuka posisi berlawanan, timeout tidak membuat duplicate order, scheduler tidak menjalankan tick ganda, dan kill switch menghentikan konfigurasi running. Live harus tetap dianggap belum tervalidasi jika belum ada uji dengan akun MEXC yang aman.
+Sebelum Live, verifikasi secara manual bahwa API key tidak memiliki Withdraw, IP binding benar, `XAUT_USDT` aktif, balance dan posisi yang dibaca website sama dengan MEXC, order Live menerima SL/TP yang diharapkan, close tidak membuka posisi berlawanan, timeout tidak membuat duplicate order, scheduler tidak menjalankan tick ganda, dan kill switch menghentikan konfigurasi running. Live harus tetap dianggap belum tervalidasi jika belum ada uji dengan akun MEXC yang aman.
 
 ## Struktur penting
 

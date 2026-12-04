@@ -42,7 +42,10 @@ export type Quote = {
 
 export type Timeframe = "1m" | "5m" | "15m" | "1h";
 
-const BINANCE_HOSTS = ["https://data-api.binance.vision", "https://api.binance.com"];
+const BINANCE_HOSTS = [
+  "https://data-api.binance.vision",
+  "https://api.binance.com",
+];
 const PAXG = "PAXGUSDT";
 const UA = "Mozilla/5.0 (compatible; XAUTerminal/1.0)";
 
@@ -99,8 +102,12 @@ type GoldApi = { price: number; updatedAt: string };
 
 const loadSpot = cached(SPOT_TTL, async () => {
   const data = await fetchJson<GoldApi>("https://api.gold-api.com/price/XAU");
-  if (!data?.price || !Number.isFinite(data.price)) throw new Error("gold-api: bad payload");
-  return { price: data.price, updatedAt: new Date(data.updatedAt).getTime() || Date.now() };
+  if (!data?.price || !Number.isFinite(data.price))
+    throw new Error("gold-api: bad payload");
+  return {
+    price: data.price,
+    updatedAt: new Date(data.updatedAt).getTime() || Date.now(),
+  };
 });
 
 type BinanceTicker = {
@@ -118,9 +125,13 @@ const loadTicker = cached(TICK_TTL, async () => {
   let lastError: unknown = null;
   for (const host of BINANCE_HOSTS) {
     try {
-      const data = await fetchJson<BinanceTicker>(`${host}/api/v3/ticker/24hr?symbol=${PAXG}`, 5_000);
+      const data = await fetchJson<BinanceTicker>(
+        `${host}/api/v3/ticker/24hr?symbol=${PAXG}`,
+        5_000
+      );
       const last = Number(data.lastPrice);
-      if (!Number.isFinite(last) || last <= 0) throw new Error("ticker: bad price");
+      if (!Number.isFinite(last) || last <= 0)
+        throw new Error("ticker: bad price");
       return {
         last,
         bid: Number(data.bidPrice) || last,
@@ -140,8 +151,12 @@ const loadTicker = cached(TICK_TTL, async () => {
 });
 
 export async function getQuote(): Promise<Quote> {
-  const [spotResult, tickerResult] = await Promise.allSettled([loadSpot(), loadTicker()]);
-  const ticker = tickerResult.status === "fulfilled" ? tickerResult.value : null;
+  const [spotResult, tickerResult] = await Promise.allSettled([
+    loadSpot(),
+    loadTicker(),
+  ]);
+  const ticker =
+    tickerResult.status === "fulfilled" ? tickerResult.value : null;
   const spot = spotResult.status === "fulfilled" ? spotResult.value : null;
   if (!ticker) {
     // Spot-only fallback: a static quote is still better than a blank terminal.
@@ -193,12 +208,18 @@ export async function getQuote(): Promise<Quote> {
     source: spot ? "live" : "degraded",
     sources: {
       spot: spot ? "gold-api.com" : "fallback: Binance PAXG",
-      ticks: ticker.host.includes("vision") ? "Binance data-api" : "Binance api",
+      ticks: ticker.host.includes("vision")
+        ? "Binance data-api"
+        : "Binance api",
     },
   };
 }
 
-async function binanceKlines(interval: string, limit: number, endTime?: number): Promise<Candle[]> {
+async function binanceKlines(
+  interval: string,
+  limit: number,
+  endTime?: number
+): Promise<Candle[]> {
   let lastError: unknown = null;
   for (const host of BINANCE_HOSTS) {
     try {
@@ -224,7 +245,10 @@ async function binanceKlines(interval: string, limit: number, endTime?: number):
 }
 
 /** Raw (unscaled) candle history, newest last, oldest first. */
-async function loadRawCandles(interval: string, limit: number): Promise<Candle[]> {
+async function loadRawCandles(
+  interval: string,
+  limit: number
+): Promise<Candle[]> {
   const wanted = Math.min(Math.max(limit, 60), 3000);
   const out: Candle[] = [];
   let endTime: number | undefined;
@@ -260,7 +284,10 @@ function normalizedCandleLimit(limit: number) {
   return Math.min(3000, Math.max(60, Math.ceil(limit / 100) * 100));
 }
 
-export async function getCandles(interval: Timeframe, limit: number): Promise<CandleSeries> {
+export async function getCandles(
+  interval: Timeframe,
+  limit: number
+): Promise<CandleSeries> {
   const requested = Math.min(Math.max(Math.round(limit), 60), 3000);
   const cacheLimit = normalizedCandleLimit(requested);
   const key = `${interval}:${cacheLimit}`;
@@ -275,7 +302,10 @@ export async function getCandles(interval: Timeframe, limit: number): Promise<Ca
   }
 
   const load = (async () => {
-    const [raw, quote] = await Promise.all([loadRawCandles(interval, cacheLimit), getQuote().catch(() => null)]);
+    const [raw, quote] = await Promise.all([
+      loadRawCandles(interval, cacheLimit),
+      getQuote().catch(() => null),
+    ]);
     const ratio = quote ? quote.ratio : 1;
     const scale = (n: number) => round2(n * ratio);
     const candles = raw.map(c => ({
@@ -295,7 +325,9 @@ export async function getCandles(interval: Timeframe, limit: number): Promise<Ca
     };
     candleCache.set(key, { at: Date.now(), series });
     while (candleCache.size > MAX_CANDLE_CACHE_ENTRIES) {
-      const oldest = [...candleCache.entries()].sort((a, b) => a[1].at - b[1].at)[0]?.[0];
+      const oldest = [...candleCache.entries()].sort(
+        (a, b) => a[1].at - b[1].at
+      )[0]?.[0];
       if (!oldest) break;
       candleCache.delete(oldest);
     }

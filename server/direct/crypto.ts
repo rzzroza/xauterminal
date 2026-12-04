@@ -1,4 +1,9 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+} from "node:crypto";
 import { ENV } from "../_core/env";
 
 const VERSION = "v1";
@@ -36,7 +41,10 @@ export function sealSecret(plain: string, associatedData: string): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);
   cipher.setAAD(Buffer.from(associatedData, "utf8"));
-  const encrypted = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+  const encrypted = Buffer.concat([
+    cipher.update(plain, "utf8"),
+    cipher.final(),
+  ]);
   const tag = cipher.getAuthTag();
   return [
     VERSION,
@@ -49,7 +57,10 @@ export function sealSecret(plain: string, associatedData: string): string {
 export function openSecret(sealed: string, associatedData: string): string {
   const parts = sealed.split(".");
   if (parts.length !== 4 || parts[0] !== VERSION) {
-    throw new SecretBoxError("Format secret tersimpan tidak valid.", "SECRET_INVALID");
+    throw new SecretBoxError(
+      "Format secret tersimpan tidak valid.",
+      "SECRET_INVALID"
+    );
   }
   const [, ivPart, tagPart, dataPart] = parts;
   try {

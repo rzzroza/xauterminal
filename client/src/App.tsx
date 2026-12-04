@@ -4,7 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import DirectTrading from "@/pages/DirectTrading";
 import Home from "@/pages/Home";
 import NotFound from "@/pages/NotFound";
-import { Route, Switch } from "wouter";
+import { Redirect, Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 
@@ -15,7 +15,9 @@ function RouteFallback() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-[var(--ink)]">
       <div className="flex flex-col items-center gap-2">
-        <span className="num text-[11px] tracking-[0.3em] text-[var(--amber)]">XAU//TERM</span>
+        <span className="num text-[11px] tracking-[0.3em] text-[var(--amber)]">
+          XAU//TERM
+        </span>
         <span className="label">memuat modul backtest…</span>
       </div>
     </div>
@@ -29,8 +31,10 @@ function Router() {
         <Route path="/">
           <Home />
         </Route>
-        <Route path="/direct" component={DirectTrading} />
         <Route path="/live" component={DirectTrading} />
+        <Route path="/direct">
+          <Redirect to="/live" />
+        </Route>
         <Route path="/backtest" component={Backtest} />
         <Route path="/404" component={NotFound} />
         <Route component={NotFound} />

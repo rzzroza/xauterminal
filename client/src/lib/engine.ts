@@ -5,11 +5,24 @@
  * bar-by-bar (and step backwards) without re-running anything.
  */
 
-export type Candle = { t: number; o: number; h: number; l: number; c: number; v: number };
+export type Candle = {
+  t: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  v: number;
+};
 export type Timeframe = "1m" | "5m" | "15m" | "1h";
 export type Side = "buy" | "sell";
 
-export type StrategyId = "orderflow" | "liquidity" | "imbalance" | "snr" | "emacross" | "breakout";
+export type StrategyId =
+  | "orderflow"
+  | "liquidity"
+  | "imbalance"
+  | "snr"
+  | "emacross"
+  | "breakout";
 
 export type StrategyParams = {
   riskPct: number;
@@ -110,7 +123,12 @@ const CONTRACT = 100; // 1 lot XAUUSD = 100 oz -> $100 per $1 move
 const MIN_LOTS = 0.01;
 const MAX_LOTS = 5;
 
-export const STRATEGIES: { id: StrategyId; name: string; tagline: string; blurb: string }[] = [
+export const STRATEGIES: {
+  id: StrategyId;
+  name: string;
+  tagline: string;
+  blurb: string;
+}[] = [
   {
     id: "orderflow",
     name: "Order Flow",
@@ -143,7 +161,8 @@ export const STRATEGIES: { id: StrategyId; name: string; tagline: string; blurb:
     id: "emacross",
     name: "EMA Cross",
     tagline: "Trend following",
-    blurb: "Cross EMA cepat dan lambat sebagai pemicu, stop berbasis ATR, target kelipatan risk.",
+    blurb:
+      "Cross EMA cepat dan lambat sebagai pemicu, stop berbasis ATR, target kelipatan risk.",
   },
   {
     id: "breakout",
@@ -211,7 +230,11 @@ export function atr(candles: Candle[], period = 14): number[] {
       for (let j = 1; j <= period; j++) {
         const cc = candles[j];
         const pp = candles[j - 1];
-        sum += Math.max(cc.h - cc.l, Math.abs(cc.h - pp.c), Math.abs(cc.l - pp.c));
+        sum += Math.max(
+          cc.h - cc.l,
+          Math.abs(cc.h - pp.c),
+          Math.abs(cc.l - pp.c)
+        );
       }
       prev = sum / period;
       out[i] = prev;
@@ -243,7 +266,13 @@ export function pivots(candles: Candle[], k = 2) {
 
 /* ----------------------------- simulation ----------------------------- */
 
-export type StrategySignal = { side: Side; stop: number; target: number; reason: string; ref: number };
+export type StrategySignal = {
+  side: Side;
+  stop: number;
+  target: number;
+  reason: string;
+  ref: number;
+};
 
 type Bias = "bullish" | "bearish" | "neutral";
 
@@ -258,20 +287,34 @@ function sessionId(timestamp: number) {
 
 function higherTimeframeBias(candles: Candle[], end: number): Bias {
   if (end < 8) return "neutral";
-  const duration = Math.max(60_000, candles[Math.min(end, candles.length - 1)].t - candles[Math.max(0, end - 1)].t);
+  const duration = Math.max(
+    60_000,
+    candles[Math.min(end, candles.length - 1)].t -
+      candles[Math.max(0, end - 1)].t
+  );
   const bucketMs = duration <= 5 * 60_000 ? 15 * 60_000 : 60 * 60_000;
   const closes = new Map<number, number>();
-  for (let i = 0; i < end; i++) closes.set(Math.floor(candles[i].t / bucketMs), candles[i].c);
+  for (let i = 0; i < end; i++)
+    closes.set(Math.floor(candles[i].t / bucketMs), candles[i].c);
   const values = [...closes.values()];
   if (values.length < 4) return "neutral";
   const recent = values.slice(-4);
-  const slope = Math.abs(recent[3] - recent[0]) / Math.max(1, Math.abs(recent[0]));
+  const slope =
+    Math.abs(recent[3] - recent[0]) / Math.max(1, Math.abs(recent[0]));
   // A few monotonic closes are not enough to call an H1/M15 trend on XAU.
   // Require a material move; otherwise keep the bias neutral and let the
   // sweep/MSS/displacement rules decide.
   const material = slope >= 0.0015;
-  const up = material && recent[3] > recent[2] && recent[2] >= recent[1] && recent[1] >= recent[0];
-  const down = material && recent[3] < recent[2] && recent[2] <= recent[1] && recent[1] <= recent[0];
+  const up =
+    material &&
+    recent[3] > recent[2] &&
+    recent[2] >= recent[1] &&
+    recent[1] >= recent[0];
+  const down =
+    material &&
+    recent[3] < recent[2] &&
+    recent[2] <= recent[1] &&
+    recent[1] <= recent[0];
   return up ? "bullish" : down ? "bearish" : "neutral";
 }
 
@@ -291,8 +334,12 @@ function liquidityLevels(candles: Candle[], i: number, look: number) {
   const highs: number[] = [];
   const lows: number[] = [];
   for (let j = from; j < i; j++) {
-    if (Math.abs(candles[j].h - swingHigh) <= Math.max(0.08, swingHigh * 0.00015)) highs.push(candles[j].h);
-    if (Math.abs(candles[j].l - swingLow) <= Math.max(0.08, swingLow * 0.00015)) lows.push(candles[j].l);
+    if (
+      Math.abs(candles[j].h - swingHigh) <= Math.max(0.08, swingHigh * 0.00015)
+    )
+      highs.push(candles[j].h);
+    if (Math.abs(candles[j].l - swingLow) <= Math.max(0.08, swingLow * 0.00015))
+      lows.push(candles[j].l);
   }
   const session = sessionId(candles[i].t);
   let sessionHigh = -Infinity;
@@ -322,12 +369,27 @@ function liquidityLevels(candles: Candle[], i: number, look: number) {
     }
   }
   const psych = psychologicalLevels(candles[i].c);
-  const bsl = Math.max(swingHigh, ...highs, sessionHigh, previousSessionHigh, ...psych.filter(level => level > candles[i].c));
-  const ssl = Math.min(swingLow, ...lows, sessionLow, previousSessionLow, ...psych.filter(level => level < candles[i].c));
+  const bsl = Math.max(
+    swingHigh,
+    ...highs,
+    sessionHigh,
+    previousSessionHigh,
+    ...psych.filter(level => level > candles[i].c)
+  );
+  const ssl = Math.min(
+    swingLow,
+    ...lows,
+    sessionLow,
+    previousSessionLow,
+    ...psych.filter(level => level < candles[i].c)
+  );
   return { bsl, ssl };
 }
 
-export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (StrategySignal | null)[] {
+export function buildStrategySignals(
+  candles: Candle[],
+  cfg: BacktestConfig
+): (StrategySignal | null)[] {
   const n = candles.length;
   const signals = new Array<StrategySignal | null>(n).fill(null);
   const p = cfg.params;
@@ -338,20 +400,42 @@ export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (S
     const fast = ema(closes, Math.max(2, p.fastEma));
     const slow = ema(closes, Math.max(3, p.slowEma));
     for (let i = 1; i < n; i++) {
-      if (!Number.isFinite(fast[i]) || !Number.isFinite(slow[i]) || !Number.isFinite(atrSeries[i])) continue;
+      if (
+        !Number.isFinite(fast[i]) ||
+        !Number.isFinite(slow[i]) ||
+        !Number.isFinite(atrSeries[i])
+      )
+        continue;
       const crossedUp = fast[i - 1] <= slow[i - 1] && fast[i] > slow[i];
       const crossedDown = fast[i - 1] >= slow[i - 1] && fast[i] < slow[i];
       const risk = atrSeries[i] * p.atrMult;
       if (risk <= 0) continue;
-      if (crossedUp) signals[i] = { side: "buy", stop: candles[i].c - risk, target: candles[i].c + risk * p.rr, reason: "EMA cross up", ref: candles[i].c };
-      if (crossedDown) signals[i] = { side: "sell", stop: candles[i].c + risk, target: candles[i].c - risk * p.rr, reason: "EMA cross down", ref: candles[i].c };
+      if (crossedUp)
+        signals[i] = {
+          side: "buy",
+          stop: candles[i].c - risk,
+          target: candles[i].c + risk * p.rr,
+          reason: "EMA cross up",
+          ref: candles[i].c,
+        };
+      if (crossedDown)
+        signals[i] = {
+          side: "sell",
+          stop: candles[i].c + risk,
+          target: candles[i].c - risk * p.rr,
+          reason: "EMA cross down",
+          ref: candles[i].c,
+        };
     }
     return signals;
   }
 
   if (cfg.strategy === "orderflow") {
     const look = Math.max(5, Math.round(p.lookback));
-    const volAvg = sma(candles.map(c => c.v), look);
+    const volAvg = sma(
+      candles.map(c => c.v),
+      look
+    );
     const highest = new Array<number>(n).fill(NaN);
     const lowest = new Array<number>(n).fill(NaN);
     for (let i = look; i < n; i++) {
@@ -367,15 +451,32 @@ export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (S
     for (let i = look; i < n; i++) {
       const c = candles[i];
       const range = c.h - c.l;
-      if (range <= 0 || !Number.isFinite(volAvg[i]) || !Number.isFinite(atrSeries[i])) continue;
+      if (
+        range <= 0 ||
+        !Number.isFinite(volAvg[i]) ||
+        !Number.isFinite(atrSeries[i])
+      )
+        continue;
       const closePos = (c.c - c.l) / range;
       const volumeOk = c.v >= volAvg[i] * p.volMult;
       const risk = atrSeries[i] * p.atrMult;
       if (risk <= 0) continue;
       if (c.c > highest[i] && volumeOk && closePos > 0.6) {
-        signals[i] = { side: "buy", stop: c.c - risk, target: c.c + risk * p.rr, reason: `Breakout ${look}b + volume ${(c.v / volAvg[i]).toFixed(1)}x`, ref: c.c };
+        signals[i] = {
+          side: "buy",
+          stop: c.c - risk,
+          target: c.c + risk * p.rr,
+          reason: `Breakout ${look}b + volume ${(c.v / volAvg[i]).toFixed(1)}x`,
+          ref: c.c,
+        };
       } else if (c.c < lowest[i] && volumeOk && closePos < 0.4) {
-        signals[i] = { side: "sell", stop: c.c + risk, target: c.c - risk * p.rr, reason: `Breakdown ${look}b + volume ${(c.v / volAvg[i]).toFixed(1)}x`, ref: c.c };
+        signals[i] = {
+          side: "sell",
+          stop: c.c + risk,
+          target: c.c - risk * p.rr,
+          reason: `Breakdown ${look}b + volume ${(c.v / volAvg[i]).toFixed(1)}x`,
+          ref: c.c,
+        };
       }
     }
     return signals;
@@ -390,7 +491,20 @@ export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (S
     // Give the post-sweep displacement/retrace enough bars on M5/M15 while
     // keeping a hard cap so stale setups cannot turn into late entries.
     const maxWait = Math.min(12, Math.max(4, Math.round(p.atrMult * 8)));
-    type Sweep = { side: Side; index: number; extreme: number; level: number; bias: Bias; mssIndex?: number; zoneLo?: number; zoneHi?: number; entry?: number; target?: number; stop?: number; hasFvg?: boolean };
+    type Sweep = {
+      side: Side;
+      index: number;
+      extreme: number;
+      level: number;
+      bias: Bias;
+      mssIndex?: number;
+      zoneLo?: number;
+      zoneHi?: number;
+      entry?: number;
+      target?: number;
+      stop?: number;
+      hasFvg?: boolean;
+    };
     const sweeps: Sweep[] = [];
     for (let i = look; i < n; i++) {
       const c = candles[i];
@@ -403,10 +517,32 @@ export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (S
       const rejectionBuffer = atrNow * 0.08;
       // A wick through liquidity that closes back inside is a sweep; a close
       // beyond the level is a breakout and is intentionally ignored here.
-      if (Number.isFinite(ssl) && c.l < ssl - rejectionBuffer && c.c > ssl && closePos >= 0.45) {
-        sweeps.push({ side: "buy", index: i, extreme: c.l, level: ssl, bias: higherTimeframeBias(candles, i) });
-      } else if (Number.isFinite(bsl) && c.h > bsl + rejectionBuffer && c.c < bsl && closePos <= 0.55) {
-        sweeps.push({ side: "sell", index: i, extreme: c.h, level: bsl, bias: higherTimeframeBias(candles, i) });
+      if (
+        Number.isFinite(ssl) &&
+        c.l < ssl - rejectionBuffer &&
+        c.c > ssl &&
+        closePos >= 0.45
+      ) {
+        sweeps.push({
+          side: "buy",
+          index: i,
+          extreme: c.l,
+          level: ssl,
+          bias: higherTimeframeBias(candles, i),
+        });
+      } else if (
+        Number.isFinite(bsl) &&
+        c.h > bsl + rejectionBuffer &&
+        c.c < bsl &&
+        closePos <= 0.55
+      ) {
+        sweeps.push({
+          side: "sell",
+          index: i,
+          extreme: c.h,
+          level: bsl,
+          bias: higherTimeframeBias(candles, i),
+        });
       }
 
       for (let s = sweeps.length - 1; s >= 0; s--) {
@@ -419,45 +555,88 @@ export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (S
         const priorFrom = Math.max(sweep.index - structureLook, 0);
         let structure = sweep.side === "buy" ? -Infinity : Infinity;
         for (let j = priorFrom; j < sweep.index; j++) {
-          structure = sweep.side === "buy" ? Math.max(structure, candles[j].h) : Math.min(structure, candles[j].l);
+          structure =
+            sweep.side === "buy"
+              ? Math.max(structure, candles[j].h)
+              : Math.min(structure, candles[j].l);
         }
         if (sweep.mssIndex && i > sweep.mssIndex) {
           const entry = sweep.entry!;
-          const touched = sweep.side === "buy"
-            ? bar.l <= sweep.zoneHi! && bar.h >= sweep.zoneLo! && bar.c >= entry
-            : bar.h >= sweep.zoneLo! && bar.l <= sweep.zoneHi! && bar.c <= entry;
+          const touched =
+            sweep.side === "buy"
+              ? bar.l <= sweep.zoneHi! &&
+                bar.h >= sweep.zoneLo! &&
+                bar.c >= entry
+              : bar.h >= sweep.zoneLo! &&
+                bar.l <= sweep.zoneHi! &&
+                bar.c <= entry;
           if (touched) {
-            signals[i] = { side: sweep.side, stop: sweep.stop!, target: sweep.target!, reason: `${sweep.side === "buy" ? "SSL" : "BSL"} sweep → ${sweep.side === "buy" ? "bullish" : "bearish"} MSS + displacement → ${sweep.hasFvg ? "FVG" : "order block"} retrace`, ref: entry };
+            signals[i] = {
+              side: sweep.side,
+              stop: sweep.stop!,
+              target: sweep.target!,
+              reason: `${sweep.side === "buy" ? "SSL" : "BSL"} sweep → ${sweep.side === "buy" ? "bullish" : "bearish"} MSS + displacement → ${sweep.hasFvg ? "FVG" : "order block"} retrace`,
+              ref: entry,
+            };
             sweeps.splice(s, 1);
           }
           continue;
         }
         const body = Math.abs(bar.c - bar.o);
-        const displacement = body >= atrNow * 0.5 && (sweep.side === "buy" ? bar.c > bar.o : bar.c < bar.o);
-        const mss = sweep.side === "buy" ? bar.c > structure : bar.c < structure;
-        const biasAllows = sweep.bias === "neutral" || (sweep.side === "buy" ? sweep.bias === "bullish" : sweep.bias === "bearish");
+        const displacement =
+          body >= atrNow * 0.5 &&
+          (sweep.side === "buy" ? bar.c > bar.o : bar.c < bar.o);
+        const mss =
+          sweep.side === "buy" ? bar.c > structure : bar.c < structure;
+        const biasAllows =
+          sweep.bias === "neutral" ||
+          (sweep.side === "buy"
+            ? sweep.bias === "bullish"
+            : sweep.bias === "bearish");
         if (!mss || !displacement || !biasAllows) continue;
 
         // The displacement candle itself must create a three-candle FVG. If
         // it does not, use the last opposite candle as a conservative order
         // block and wait for a retrace; no immediate spike entry is allowed.
-        const fvgLo = sweep.side === "buy" && i >= 2 ? candles[i - 2].h : sweep.side === "sell" && i >= 2 ? candles[i].h : NaN;
-        const fvgHi = sweep.side === "buy" && i >= 2 ? candles[i].l : sweep.side === "sell" && i >= 2 ? candles[i - 2].l : NaN;
-        const hasFvg = Number.isFinite(fvgLo) && Number.isFinite(fvgHi) && fvgHi > fvgLo;
+        const fvgLo =
+          sweep.side === "buy" && i >= 2
+            ? candles[i - 2].h
+            : sweep.side === "sell" && i >= 2
+              ? candles[i].h
+              : NaN;
+        const fvgHi =
+          sweep.side === "buy" && i >= 2
+            ? candles[i].l
+            : sweep.side === "sell" && i >= 2
+              ? candles[i - 2].l
+              : NaN;
+        const hasFvg =
+          Number.isFinite(fvgLo) && Number.isFinite(fvgHi) && fvgHi > fvgLo;
         const zoneLo = hasFvg ? Math.min(fvgLo, fvgHi) : Math.min(bar.o, bar.c);
         const zoneHi = hasFvg ? Math.max(fvgLo, fvgHi) : Math.max(bar.o, bar.c);
-        if (!Number.isFinite(zoneLo) || !Number.isFinite(zoneHi) || zoneHi <= zoneLo) continue;
+        if (
+          !Number.isFinite(zoneLo) ||
+          !Number.isFinite(zoneHi) ||
+          zoneHi <= zoneLo
+        )
+          continue;
         const entry = (zoneLo + zoneHi) / 2;
-        const stop = sweep.side === "buy" ? sweep.extreme - atrNow * 0.25 : sweep.extreme + atrNow * 0.25;
+        const stop =
+          sweep.side === "buy"
+            ? sweep.extreme - atrNow * 0.25
+            : sweep.extreme + atrNow * 0.25;
         const risk = Math.abs(entry - stop);
         if (risk <= 0 || !Number.isFinite(risk)) continue;
         const { bsl, ssl } = liquidityLevels(candles, sweep.index, look * 2);
         const liquidityTarget = sweep.side === "buy" ? bsl : ssl;
-        const target = sweep.side === "buy" && liquidityTarget > entry + risk
-          ? liquidityTarget
-          : sweep.side === "sell" && liquidityTarget < entry - risk
+        const target =
+          sweep.side === "buy" && liquidityTarget > entry + risk
             ? liquidityTarget
-            : sweep.side === "buy" ? entry + risk * p.rr : entry - risk * p.rr;
+            : sweep.side === "sell" && liquidityTarget < entry - risk
+              ? liquidityTarget
+              : sweep.side === "buy"
+                ? entry + risk * p.rr
+                : entry - risk * p.rr;
         sweep.mssIndex = i;
         sweep.zoneLo = zoneLo;
         sweep.zoneHi = zoneHi;
@@ -472,12 +651,20 @@ export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (S
 
   if (cfg.strategy === "breakout") {
     const look = Math.max(5, Math.round(p.lookback));
-    const volAvg = sma(candles.map(c => c.v), look);
+    const volAvg = sma(
+      candles.map(c => c.v),
+      look
+    );
     for (let i = look; i < n; i++) {
       const c = candles[i];
       const range = c.h - c.l;
       const body = Math.abs(c.c - c.o);
-      if (range <= 0 || !Number.isFinite(volAvg[i]) || !Number.isFinite(atrSeries[i])) continue;
+      if (
+        range <= 0 ||
+        !Number.isFinite(volAvg[i]) ||
+        !Number.isFinite(atrSeries[i])
+      )
+        continue;
 
       let priorHigh = -Infinity;
       let priorLow = Infinity;
@@ -493,7 +680,8 @@ export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (S
       if (!volumeOk || !candleStrength) continue;
 
       if (c.c > priorHigh && c.o <= priorHigh && closePos >= 0.7) {
-        const stop = priorHigh - atrSeries[i] * Math.max(0.35, p.atrMult * 0.35);
+        const stop =
+          priorHigh - atrSeries[i] * Math.max(0.35, p.atrMult * 0.35);
         const risk = c.c - stop;
         if (risk > 0) {
           signals[i] = {
@@ -539,7 +727,13 @@ export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (S
           if (!signals[i] && Number.isFinite(atrSeries[i])) {
             const stop = Math.min(gap.lo, bar.l) - atrSeries[i] * 0.25;
             const entry = mid;
-            signals[i] = { side: "buy", stop, target: entry + (entry - stop) * p.rr, reason: "FVG bullish retrace 50%", ref: entry };
+            signals[i] = {
+              side: "buy",
+              stop,
+              target: entry + (entry - stop) * p.rr,
+              reason: "FVG bullish retrace 50%",
+              ref: entry,
+            };
           }
           gaps.splice(g, 1);
           continue;
@@ -548,13 +742,23 @@ export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (S
           if (!signals[i] && Number.isFinite(atrSeries[i])) {
             const stop = Math.max(gap.hi, bar.h) + atrSeries[i] * 0.25;
             const entry = mid;
-            signals[i] = { side: "sell", stop, target: entry - (stop - entry) * p.rr, reason: "FVG bearish retrace 50%", ref: entry };
+            signals[i] = {
+              side: "sell",
+              stop,
+              target: entry - (stop - entry) * p.rr,
+              reason: "FVG bearish retrace 50%",
+              ref: entry,
+            };
           }
           gaps.splice(g, 1);
           continue;
         }
         // invalidate when structure closes beyond the gap
-        if ((gap.side === "buy" && bar.c < gap.lo) || (gap.side === "sell" && bar.c > gap.hi)) gaps.splice(g, 1);
+        if (
+          (gap.side === "buy" && bar.c < gap.lo) ||
+          (gap.side === "sell" && bar.c > gap.hi)
+        )
+          gaps.splice(g, 1);
       }
 
       // create new gaps from the last three candles
@@ -569,7 +773,13 @@ export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (S
 
   // SNR — break & retest of swing levels
   const { highs, lows } = pivots(candles, 2);
-  type Level = { price: number; kind: "res" | "sup"; broken: boolean; born: number; tested: boolean };
+  type Level = {
+    price: number;
+    kind: "res" | "sup";
+    broken: boolean;
+    born: number;
+    tested: boolean;
+  };
   const levels: Level[] = [];
   let hiPtr = 0;
   let loPtr = 0;
@@ -577,11 +787,23 @@ export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (S
   for (let i = 1; i < n; i++) {
     const bar = candles[i];
     while (hiPtr < highs.length && highs[hiPtr] < i - 1) {
-      levels.push({ price: candles[highs[hiPtr]].h, kind: "res", broken: false, born: highs[hiPtr], tested: false });
+      levels.push({
+        price: candles[highs[hiPtr]].h,
+        kind: "res",
+        broken: false,
+        born: highs[hiPtr],
+        tested: false,
+      });
       hiPtr++;
     }
     while (loPtr < lows.length && lows[loPtr] < i - 1) {
-      levels.push({ price: candles[lows[loPtr]].l, kind: "sup", broken: false, born: lows[loPtr], tested: false });
+      levels.push({
+        price: candles[lows[loPtr]].l,
+        kind: "sup",
+        broken: false,
+        born: lows[loPtr],
+        tested: false,
+      });
       loPtr++;
     }
     if (levels.length > 12) levels.splice(0, levels.length - 12);
@@ -593,22 +815,48 @@ export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (S
         if (!lv.broken && bar.c > lv.price * (1 + tolerance)) {
           lv.broken = true;
           lv.tested = false;
-        } else if (lv.broken && !lv.tested && bar.l <= lv.price * (1 + tolerance) && bar.c > lv.price && near) {
+        } else if (
+          lv.broken &&
+          !lv.tested &&
+          bar.l <= lv.price * (1 + tolerance) &&
+          bar.c > lv.price &&
+          near
+        ) {
           lv.tested = true;
           if (!signals[i] && Number.isFinite(atrSeries[i])) {
-            const stop = lv.price - atrSeries[i] * Math.max(0.6, p.atrMult * 0.5);
-            signals[i] = { side: "buy", stop, target: lv.price + (lv.price - stop) * p.rr, reason: `Retest resistance ${lv.price.toFixed(2)}`, ref: lv.price };
+            const stop =
+              lv.price - atrSeries[i] * Math.max(0.6, p.atrMult * 0.5);
+            signals[i] = {
+              side: "buy",
+              stop,
+              target: lv.price + (lv.price - stop) * p.rr,
+              reason: `Retest resistance ${lv.price.toFixed(2)}`,
+              ref: lv.price,
+            };
           }
         }
       } else {
         if (!lv.broken && bar.c < lv.price * (1 - tolerance)) {
           lv.broken = true;
           lv.tested = false;
-        } else if (lv.broken && !lv.tested && bar.h >= lv.price * (1 - tolerance) && bar.c < lv.price && near) {
+        } else if (
+          lv.broken &&
+          !lv.tested &&
+          bar.h >= lv.price * (1 - tolerance) &&
+          bar.c < lv.price &&
+          near
+        ) {
           lv.tested = true;
           if (!signals[i] && Number.isFinite(atrSeries[i])) {
-            const stop = lv.price + atrSeries[i] * Math.max(0.6, p.atrMult * 0.5);
-            signals[i] = { side: "sell", stop, target: lv.price - (stop - lv.price) * p.rr, reason: `Retest support ${lv.price.toFixed(2)}`, ref: lv.price };
+            const stop =
+              lv.price + atrSeries[i] * Math.max(0.6, p.atrMult * 0.5);
+            signals[i] = {
+              side: "sell",
+              stop,
+              target: lv.price - (stop - lv.price) * p.rr,
+              reason: `Retest support ${lv.price.toFixed(2)}`,
+              ref: lv.price,
+            };
           }
         }
       }
@@ -617,7 +865,10 @@ export function buildStrategySignals(candles: Candle[], cfg: BacktestConfig): (S
   return signals;
 }
 
-export function simulate(candles: Candle[], config: BacktestConfig): BacktestResult {
+export function simulate(
+  candles: Candle[],
+  config: BacktestConfig
+): BacktestResult {
   const startedAt = Date.now();
   const n = candles.length;
   const signals = buildStrategySignals(candles, config);
@@ -629,11 +880,19 @@ export function simulate(candles: Candle[], config: BacktestConfig): BacktestRes
   const equity: number[] = [];
   const bars: BarState[] = [];
   let pos: (OpenPosition & { risk: number }) | null = null;
-  let pending: { side: Side; stop: number; target: number; reason: string; ref: number } | null = null;
+  let pending: {
+    side: Side;
+    stop: number;
+    target: number;
+    reason: string;
+    ref: number;
+  } | null = null;
   let barsInMarket = 0;
 
-  const execEntry = (side: Side, price: number) => (side === "buy" ? price + spread / 2 : price - spread / 2);
-  const execExit = (side: Side, price: number) => (side === "buy" ? price - spread / 2 : price + spread / 2);
+  const execEntry = (side: Side, price: number) =>
+    side === "buy" ? price + spread / 2 : price - spread / 2;
+  const execExit = (side: Side, price: number) =>
+    side === "buy" ? price - spread / 2 : price + spread / 2;
 
   for (let i = 0; i < n; i++) {
     const bar = candles[i];
@@ -648,13 +907,26 @@ export function simulate(candles: Candle[], config: BacktestConfig): BacktestRes
       if (rawRisk > 0.05) {
         const isBuy = pending.side === "buy";
         const sl = isBuy ? entry - rawRisk : entry + rawRisk;
-        const tp = isBuy ? entry + rawRisk * config.params.rr : entry - rawRisk * config.params.rr;
+        const tp = isBuy
+          ? entry + rawRisk * config.params.rr
+          : entry - rawRisk * config.params.rr;
         const riskCash = (balance * config.params.riskPct) / 100;
         let lots = riskCash / (rawRisk * CONTRACT);
-        lots = Math.min(MAX_LOTS, Math.max(MIN_LOTS, Math.round(lots * 100) / 100));
+        lots = Math.min(
+          MAX_LOTS,
+          Math.max(MIN_LOTS, Math.round(lots * 100) / 100)
+        );
         const marginNeeded = (lots * CONTRACT * entry) / 100;
         if (marginNeeded <= balance * 0.9) {
-          pos = { side: pending.side, entry, sl, tp, lots, entryIndex: i, risk: rawRisk };
+          pos = {
+            side: pending.side,
+            entry,
+            sl,
+            tp,
+            lots,
+            entryIndex: i,
+            risk: rawRisk,
+          };
         }
       }
       pending = null;
@@ -680,7 +952,8 @@ export function simulate(candles: Candle[], config: BacktestConfig): BacktestRes
       }
       if (exit) {
         const exitPrice = execExit(pos.side, exit.price);
-        const gross = (exitPrice - pos.entry) * (isBuy ? 1 : -1) * pos.lots * CONTRACT;
+        const gross =
+          (exitPrice - pos.entry) * (isBuy ? 1 : -1) * pos.lots * CONTRACT;
         const fees = commission * pos.lots * 2;
         const pnl = gross - fees;
         balance += pnl;
@@ -710,14 +983,26 @@ export function simulate(candles: Candle[], config: BacktestConfig): BacktestRes
 
     // 3. equity mark-to-market at the close
     const floating = pos
-      ? (bar.c - pos.entry) * (pos.side === "buy" ? 1 : -1) * pos.lots * CONTRACT
+      ? (bar.c - pos.entry) *
+        (pos.side === "buy" ? 1 : -1) *
+        pos.lots *
+        CONTRACT
       : 0;
     const eq = balance + floating;
     equity.push(round2(eq));
 
     bars.push({
       equity: round2(eq),
-      pos: pos ? { side: pos.side, entry: pos.entry, sl: pos.sl, tp: pos.tp, lots: pos.lots, entryIndex: pos.entryIndex } : null,
+      pos: pos
+        ? {
+            side: pos.side,
+            entry: pos.entry,
+            sl: pos.sl,
+            tp: pos.tp,
+            lots: pos.lots,
+            entryIndex: pos.entryIndex,
+          }
+        : null,
       closed: closedNow,
     });
 
@@ -786,7 +1071,9 @@ export function computeMetrics(
     }
     if (rets.length >= 2) {
       const m = rets.reduce((s, r) => s + r, 0) / rets.length;
-      const sd = Math.sqrt(rets.reduce((s, r) => s + (r - m) ** 2, 0) / rets.length);
+      const sd = Math.sqrt(
+        rets.reduce((s, r) => s + (r - m) ** 2, 0) / rets.length
+      );
       sharpe = sd > 0 ? (m / sd) * Math.sqrt(252) : 0;
     } else {
       sharpe = NaN; // not enough daily observations to annualize
@@ -800,13 +1087,16 @@ export function computeMetrics(
     wins: wins.length,
     losses: losses.length,
     winRate: trades.length ? round2((wins.length / trades.length) * 100) : 0,
-    profitFactor: grossLoss > 0 ? round2(grossWin / grossLoss) : grossWin > 0 ? 99 : 0,
+    profitFactor:
+      grossLoss > 0 ? round2(grossWin / grossLoss) : grossWin > 0 ? 99 : 0,
     maxDrawdown: round2(maxDD),
     maxDrawdownPct: round2(maxDDPct),
     sharpe: Number.isFinite(sharpe) ? round2(sharpe) : NaN,
     avgWin: wins.length ? round2(grossWin / wins.length) : 0,
     avgLoss: losses.length ? round2(-grossLoss / losses.length) : 0,
-    expectancy: trades.length ? round2((grossWin - grossLoss) / trades.length) : 0,
+    expectancy: trades.length
+      ? round2((grossWin - grossLoss) / trades.length)
+      : 0,
     bestTrade: trades.length ? Math.max(...trades.map(t => t.pnl)) : 0,
     worstTrade: trades.length ? Math.min(...trades.map(t => t.pnl)) : 0,
     finalEquity: round2(finalEquity),

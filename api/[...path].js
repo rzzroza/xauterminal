@@ -177,12 +177,6 @@ var ENV = {
   get isProduction() {
     return process.env.NODE_ENV === "production";
   },
-  get forgeApiUrl() {
-    return process.env.MANUS_API_URL ?? "";
-  },
-  get forgeApiKey() {
-    return process.env.MANUS_API_KEY ?? "";
-  },
   get autoTradeWorkerEnabled() {
     return process.env.AUTO_TRADE_WORKER_ENABLED === "true";
   },
@@ -211,7 +205,11 @@ var ENV = {
 
 // server/db.ts
 var IDLE_TIMEOUT_MS = 24e4;
-var CONNECTION_LOST_CODES = /* @__PURE__ */ new Set(["PROTOCOL_CONNECTION_LOST", "ECONNRESET", "EPIPE"]);
+var CONNECTION_LOST_CODES = /* @__PURE__ */ new Set([
+  "PROTOCOL_CONNECTION_LOST",
+  "ECONNRESET",
+  "EPIPE"
+]);
 function isConnectionLost(error) {
   const code = error?.code;
   return typeof code === "string" && CONNECTION_LOST_CODES.has(code);
@@ -309,18 +307,6 @@ async function getUserByOpenId(openId) {
   }
   const result = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
   return result.length > 0 ? result[0] : void 0;
-}
-async function getTerminalState(clientId) {
-  const db = await getDb();
-  if (!db) return null;
-  const rows = await db.select().from(terminalStates).where(eq(terminalStates.clientId, clientId)).limit(1);
-  return rows[0] ?? null;
-}
-async function saveTerminalState(clientId, state) {
-  const db = await getDb();
-  if (!db) return false;
-  await db.insert(terminalStates).values({ clientId, state }).onDuplicateKeyUpdate({ set: { state } });
-  return true;
 }
 async function saveBacktestRun(run) {
   const db = await getDb();
@@ -513,7 +499,7 @@ var SDKServer = class {
         algorithms: ["HS256"]
       });
       const { openId, appId, name } = payload;
-      if (!isNonEmptyString(openId) || (!isNonEmptyString(appId) || appId !== ENV.appId) || typeof name !== "string") {
+      if (!isNonEmptyString(openId) || !isNonEmptyString(appId) || appId !== ENV.appId || typeof name !== "string") {
         console.warn("[Auth] Session payload missing required fields");
         return null;
       }
@@ -552,7 +538,8 @@ var SDKServer = class {
     if (!sessionToken && req.path.startsWith("/api/scheduled/")) {
       const ticket = cookies.get("app_session_id");
       const identity = await this.verifySession(ticket);
-      if (identity?.openId.startsWith(CRON_OPEN_ID_PREFIX)) sessionToken = ticket;
+      if (identity?.openId.startsWith(CRON_OPEN_ID_PREFIX))
+        sessionToken = ticket;
     }
     if (!sessionToken) {
       const authHeader = req.headers.authorization;
@@ -639,7 +626,11 @@ function registerOAuthRoutes(app) {
       res.status(403).json({ error: "invalid oauth state" });
       return;
     }
-    res.clearCookie(OAUTH_STATE_COOKIE, { path: "/", secure: true, sameSite: "none" });
+    res.clearCookie(OAUTH_STATE_COOKIE, {
+      path: "/",
+      secure: true,
+      sameSite: "none"
+    });
     try {
       const tokenResponse = await sdk.exchangeCodeForToken(code, state);
       const userInfo = await sdk.getUserInfo(tokenResponse.accessToken);
@@ -659,10 +650,16 @@ function registerOAuthRoutes(app) {
         expiresInMs: ONE_YEAR_MS
       });
       const cookieOptions = getSessionCookieOptions(req);
-      res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
+      res.cookie(COOKIE_NAME, sessionToken, {
+        ...cookieOptions,
+        maxAge: ONE_YEAR_MS
+      });
       res.redirect(302, "/");
     } catch (error) {
-      console.error("[OAuth] Callback failed", error instanceof Error ? error.message : "unknown error");
+      console.error(
+        "[OAuth] Callback failed",
+        error instanceof Error ? error.message : "unknown error"
+      );
       res.status(500).json({ error: "OAuth callback failed" });
     }
   });
@@ -678,101 +675,19 @@ function publicPlatformConfig(env = process.env) {
   };
 }
 function publicPlatformScript(env = process.env) {
-  const json = JSON.stringify(publicPlatformConfig(env)).replaceAll("<", "\\u003c");
+  const json = JSON.stringify(publicPlatformConfig(env)).replaceAll(
+    "<",
+    "\\u003c"
+  );
   return `window.__MANUS_CONFIG__=${json};`;
 }
 
 // server/routers.ts
-import { z as z3 } from "zod";
-import { TRPCError as TRPCError3 } from "@trpc/server";
-
-// server/_core/systemRouter.ts
-import { z } from "zod";
-
-// server/_core/notification.ts
-import { TRPCError } from "@trpc/server";
-var TITLE_MAX_LENGTH = 1200;
-var CONTENT_MAX_LENGTH = 2e4;
-var trimValue = (value) => value.trim();
-var isNonEmptyString2 = (value) => typeof value === "string" && value.trim().length > 0;
-var buildEndpointUrl = (baseUrl) => {
-  const normalizedBase = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
-  return new URL(
-    "webdevtoken.v1.WebDevService/SendNotification",
-    normalizedBase
-  ).toString();
-};
-var validatePayload = (input) => {
-  if (!isNonEmptyString2(input.title)) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "Notification title is required."
-    });
-  }
-  if (!isNonEmptyString2(input.content)) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "Notification content is required."
-    });
-  }
-  const title = trimValue(input.title);
-  const content = trimValue(input.content);
-  if (title.length > TITLE_MAX_LENGTH) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: `Notification title must be at most ${TITLE_MAX_LENGTH} characters.`
-    });
-  }
-  if (content.length > CONTENT_MAX_LENGTH) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: `Notification content must be at most ${CONTENT_MAX_LENGTH} characters.`
-    });
-  }
-  return { title, content };
-};
-async function notifyOwner(payload) {
-  const { title, content } = validatePayload(payload);
-  if (!ENV.forgeApiUrl) {
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: "Notification service URL is not configured."
-    });
-  }
-  if (!ENV.forgeApiKey) {
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: "Notification service API key is not configured."
-    });
-  }
-  const endpoint = buildEndpointUrl(ENV.forgeApiUrl);
-  try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        accept: "application/json",
-        authorization: `Bearer ${ENV.forgeApiKey}`,
-        "content-type": "application/json",
-        "connect-protocol-version": "1"
-      },
-      body: JSON.stringify({ title, content })
-    });
-    if (!response.ok) {
-      const detail = await response.text().catch(() => "");
-      console.warn(
-        `[Notification] Failed to notify owner (${response.status} ${response.statusText})${detail ? `: ${detail}` : ""}`
-      );
-      return false;
-    }
-    return true;
-  } catch (error) {
-    console.warn("[Notification] Error calling notification service:", error);
-    return false;
-  }
-}
+import { z as z2 } from "zod";
+import { TRPCError as TRPCError2 } from "@trpc/server";
 
 // server/_core/trpc.ts
-import { initTRPC, TRPCError as TRPCError2 } from "@trpc/server";
+import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 var t = initTRPC.context().create({
   transformer: superjson
@@ -782,7 +697,7 @@ var publicProcedure = t.procedure;
 var requireUser = t.middleware(async (opts) => {
   const { ctx, next } = opts;
   if (!ctx.user) {
-    throw new TRPCError2({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
+    throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
   }
   return next({
     ctx: {
@@ -796,7 +711,7 @@ var adminProcedure = t.procedure.use(
   t.middleware(async (opts) => {
     const { ctx, next } = opts;
     if (!ctx.user || ctx.user.role !== "admin") {
-      throw new TRPCError2({ code: "FORBIDDEN", message: NOT_ADMIN_ERR_MSG });
+      throw new TRPCError({ code: "FORBIDDEN", message: NOT_ADMIN_ERR_MSG });
     }
     return next({
       ctx: {
@@ -807,30 +722,11 @@ var adminProcedure = t.procedure.use(
   })
 );
 
-// server/_core/systemRouter.ts
-var systemRouter = router({
-  health: publicProcedure.input(
-    z.object({
-      timestamp: z.number().min(0, "timestamp cannot be negative")
-    })
-  ).query(() => ({
-    ok: true
-  })),
-  notifyOwner: adminProcedure.input(
-    z.object({
-      title: z.string().min(1, "title is required"),
-      content: z.string().min(1, "content is required")
-    })
-  ).mutation(async ({ input }) => {
-    const delivered = await notifyOwner(input);
-    return {
-      success: delivered
-    };
-  })
-});
-
 // server/market.ts
-var BINANCE_HOSTS = ["https://data-api.binance.vision", "https://api.binance.com"];
+var BINANCE_HOSTS = [
+  "https://data-api.binance.vision",
+  "https://api.binance.com"
+];
 var PAXG = "PAXGUSDT";
 var UA = "Mozilla/5.0 (compatible; XAUTerminal/1.0)";
 var SPOT_TTL = 2e4;
@@ -876,16 +772,24 @@ function cached(ttl, loader) {
 }
 var loadSpot = cached(SPOT_TTL, async () => {
   const data = await fetchJson("https://api.gold-api.com/price/XAU");
-  if (!data?.price || !Number.isFinite(data.price)) throw new Error("gold-api: bad payload");
-  return { price: data.price, updatedAt: new Date(data.updatedAt).getTime() || Date.now() };
+  if (!data?.price || !Number.isFinite(data.price))
+    throw new Error("gold-api: bad payload");
+  return {
+    price: data.price,
+    updatedAt: new Date(data.updatedAt).getTime() || Date.now()
+  };
 });
 var loadTicker = cached(TICK_TTL, async () => {
   let lastError = null;
   for (const host of BINANCE_HOSTS) {
     try {
-      const data = await fetchJson(`${host}/api/v3/ticker/24hr?symbol=${PAXG}`, 5e3);
+      const data = await fetchJson(
+        `${host}/api/v3/ticker/24hr?symbol=${PAXG}`,
+        5e3
+      );
       const last = Number(data.lastPrice);
-      if (!Number.isFinite(last) || last <= 0) throw new Error("ticker: bad price");
+      if (!Number.isFinite(last) || last <= 0)
+        throw new Error("ticker: bad price");
       return {
         last,
         bid: Number(data.bidPrice) || last,
@@ -904,7 +808,10 @@ var loadTicker = cached(TICK_TTL, async () => {
   throw lastError ?? new Error("ticker unavailable");
 });
 async function getQuote() {
-  const [spotResult, tickerResult] = await Promise.allSettled([loadSpot(), loadTicker()]);
+  const [spotResult, tickerResult] = await Promise.allSettled([
+    loadSpot(),
+    loadTicker()
+  ]);
   const ticker = tickerResult.status === "fulfilled" ? tickerResult.value : null;
   const spot = spotResult.status === "fulfilled" ? spotResult.value : null;
   if (!ticker) {
@@ -1015,7 +922,10 @@ async function getCandles(interval, limit) {
     return { ...series, candles: series.candles.slice(-requested) };
   }
   const load = (async () => {
-    const [raw, quote] = await Promise.all([loadRawCandles(interval, cacheLimit), getQuote().catch(() => null)]);
+    const [raw, quote] = await Promise.all([
+      loadRawCandles(interval, cacheLimit),
+      getQuote().catch(() => null)
+    ]);
     const ratio = quote ? quote.ratio : 1;
     const scale = (n) => round2(n * ratio);
     const candles = raw.map((c) => ({
@@ -1035,7 +945,9 @@ async function getCandles(interval, limit) {
     };
     candleCache.set(key, { at: Date.now(), series });
     while (candleCache.size > MAX_CANDLE_CACHE_ENTRIES) {
-      const oldest = [...candleCache.entries()].sort((a, b) => a[1].at - b[1].at)[0]?.[0];
+      const oldest = [...candleCache.entries()].sort(
+        (a, b) => a[1].at - b[1].at
+      )[0]?.[0];
       if (!oldest) break;
       candleCache.delete(oldest);
     }
@@ -1065,146 +977,9 @@ function isTimeframe(value) {
   return typeof value === "string" && value in timeframeMs;
 }
 
-// server/_core/voiceTranscription.ts
-async function transcribeAudio(options) {
-  try {
-    const audioUrl = new URL(options.audioUrl);
-    const blockedHost = /^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|::1|169\.254\.\d{1,3}\.\d{1,3})$/i.test(audioUrl.hostname);
-    if (audioUrl.protocol !== "https:" || blockedHost) {
-      return {
-        error: "Audio URL must use a public HTTPS address",
-        code: "INVALID_FORMAT"
-      };
-    }
-    if (!ENV.forgeApiUrl) {
-      return {
-        error: "Voice transcription service is not configured",
-        code: "SERVICE_ERROR",
-        details: "MANUS_API_URL is not set"
-      };
-    }
-    if (!ENV.forgeApiKey) {
-      return {
-        error: "Voice transcription service authentication is missing",
-        code: "SERVICE_ERROR",
-        details: "MANUS_API_KEY is not set"
-      };
-    }
-    let audioBuffer;
-    let mimeType;
-    try {
-      const response2 = await fetch(audioUrl, { redirect: "error" });
-      if (!response2.ok) {
-        return {
-          error: "Failed to download audio file",
-          code: "INVALID_FORMAT",
-          details: `HTTP ${response2.status}: ${response2.statusText}`
-        };
-      }
-      audioBuffer = Buffer.from(await response2.arrayBuffer());
-      mimeType = response2.headers.get("content-type") || "audio/mpeg";
-      const sizeMB = audioBuffer.length / (1024 * 1024);
-      if (sizeMB > 16) {
-        return {
-          error: "Audio file exceeds maximum size limit",
-          code: "FILE_TOO_LARGE",
-          details: `File size is ${sizeMB.toFixed(2)}MB, maximum allowed is 16MB`
-        };
-      }
-    } catch (error) {
-      return {
-        error: "Failed to fetch audio file",
-        code: "SERVICE_ERROR",
-        details: error instanceof Error ? error.message : "Unknown error"
-      };
-    }
-    const formData = new FormData();
-    const filename = `audio.${getFileExtension(mimeType)}`;
-    const audioBlob = new Blob([new Uint8Array(audioBuffer)], { type: mimeType });
-    formData.append("file", audioBlob, filename);
-    formData.append("model", "whisper-1");
-    formData.append("response_format", "verbose_json");
-    const prompt = options.prompt || (options.language ? `Transcribe the user's voice to text, the user's working language is ${getLanguageName(options.language)}` : "Transcribe the user's voice to text");
-    formData.append("prompt", prompt);
-    const baseUrl = ENV.forgeApiUrl.endsWith("/") ? ENV.forgeApiUrl : `${ENV.forgeApiUrl}/`;
-    const fullUrl = new URL(
-      "v1/audio/transcriptions",
-      baseUrl
-    ).toString();
-    const response = await fetch(fullUrl, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${ENV.forgeApiKey}`,
-        "Accept-Encoding": "identity"
-      },
-      body: formData
-    });
-    if (!response.ok) {
-      const errorText = await response.text().catch(() => "");
-      return {
-        error: "Transcription service request failed",
-        code: "TRANSCRIPTION_FAILED",
-        details: `${response.status} ${response.statusText}${errorText ? `: ${errorText}` : ""}`
-      };
-    }
-    const whisperResponse = await response.json();
-    if (!whisperResponse.text || typeof whisperResponse.text !== "string") {
-      return {
-        error: "Invalid transcription response",
-        code: "SERVICE_ERROR",
-        details: "Transcription service returned an invalid response format"
-      };
-    }
-    return whisperResponse;
-  } catch (error) {
-    return {
-      error: "Voice transcription failed",
-      code: "SERVICE_ERROR",
-      details: error instanceof Error ? error.message : "An unexpected error occurred"
-    };
-  }
-}
-function getFileExtension(mimeType) {
-  const mimeToExt = {
-    "audio/webm": "webm",
-    "audio/mp3": "mp3",
-    "audio/mpeg": "mp3",
-    "audio/wav": "wav",
-    "audio/wave": "wav",
-    "audio/ogg": "ogg",
-    "audio/m4a": "m4a",
-    "audio/mp4": "m4a"
-  };
-  return mimeToExt[mimeType] || "audio";
-}
-function getLanguageName(langCode) {
-  const langMap = {
-    "en": "English",
-    "es": "Spanish",
-    "fr": "French",
-    "de": "German",
-    "it": "Italian",
-    "pt": "Portuguese",
-    "ru": "Russian",
-    "ja": "Japanese",
-    "ko": "Korean",
-    "zh": "Chinese",
-    "ar": "Arabic",
-    "hi": "Hindi",
-    "nl": "Dutch",
-    "pl": "Polish",
-    "tr": "Turkish",
-    "sv": "Swedish",
-    "da": "Danish",
-    "no": "Norwegian",
-    "fi": "Finnish"
-  };
-  return langMap[langCode] || langCode;
-}
-
 // server/direct/mexc.ts
 import { createHmac } from "node:crypto";
-import { z as z2 } from "zod";
+import { z } from "zod";
 var BASE_URL = "https://api.mexc.com";
 var RECV_WINDOW = "10000";
 var MEXCError = class extends Error {
@@ -1234,11 +1009,11 @@ function decimalsForStep(step) {
   if (text2.includes("e-")) return Number(text2.split("e-")[1]);
   return Math.max(0, (text2.split(".")[1] ?? "").length);
 }
-var envelope = z2.object({
-  success: z2.boolean(),
-  code: z2.number().int(),
-  data: z2.unknown().nullable().optional(),
-  message: z2.string().optional()
+var envelope = z.object({
+  success: z.boolean(),
+  code: z.number().int(),
+  data: z.unknown().nullable().optional(),
+  message: z.string().optional()
 });
 function sortedQuery(query) {
   return Object.entries(query).filter(([, value]) => value !== null && value !== void 0).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => `${key}=${value}`).join("&");
@@ -1323,26 +1098,26 @@ var SUPPORTED_DIRECT_SYMBOLS = Object.keys(SYMBOLS);
 function normalizeMexcSymbol(symbol) {
   return SYMBOL_ALIASES[symbol] ?? symbol;
 }
-var detailSchema = z2.object({
-  symbol: z2.string(),
-  state: z2.union([z2.string(), z2.number()]),
-  priceScale: z2.number().int().nonnegative(),
-  volScale: z2.number().int().nonnegative(),
-  minVol: z2.union([z2.string(), z2.number()]),
-  maxVol: z2.union([z2.string(), z2.number()])
+var detailSchema = z.object({
+  symbol: z.string(),
+  state: z.union([z.string(), z.number()]),
+  priceScale: z.number().int().nonnegative(),
+  volScale: z.number().int().nonnegative(),
+  minVol: z.union([z.string(), z.number()]),
+  maxVol: z.union([z.string(), z.number()])
 });
-var tickerSchema = z2.object({
-  bid1: z2.union([z2.string(), z2.number()]).optional(),
-  ask1: z2.union([z2.string(), z2.number()]).optional(),
-  lastPrice: z2.union([z2.string(), z2.number()]).optional(),
-  fairPrice: z2.union([z2.string(), z2.number()]).optional()
+var tickerSchema = z.object({
+  bid1: z.union([z.string(), z.number()]).optional(),
+  ask1: z.union([z.string(), z.number()]).optional(),
+  lastPrice: z.union([z.string(), z.number()]).optional(),
+  fairPrice: z.union([z.string(), z.number()]).optional()
 });
 function scaleValue(scale) {
   return 10 ** -scale;
 }
-async function getDirectInstruments(environment) {
+async function getDirectInstruments() {
   const details = await send("GET", "/api/v1/contract/detail");
-  const list = z2.array(z2.unknown()).safeParse(details);
+  const list = z.array(z.unknown()).safeParse(details);
   if (!list.success)
     throw new MEXCError(
       "Data contract MEXC tidak valid.",
@@ -1386,7 +1161,7 @@ var INTERVAL = {
   "15m": "Min15",
   "1h": "Min60"
 };
-async function getDirectCandles(environment, symbol, timeframe, limit = 240) {
+async function getDirectCandles(symbol, timeframe, limit = 240) {
   const result = await send(
     "GET",
     `/api/v1/contract/kline/${normalizeMexcSymbol(symbol)}`,
@@ -1394,13 +1169,13 @@ async function getDirectCandles(environment, symbol, timeframe, limit = 240) {
       interval: INTERVAL[timeframe] ?? "Min5"
     }
   );
-  const object = z2.object({
-    time: z2.array(z2.number()),
-    open: z2.array(z2.union([z2.string(), z2.number()])),
-    high: z2.array(z2.union([z2.string(), z2.number()])),
-    low: z2.array(z2.union([z2.string(), z2.number()])),
-    close: z2.array(z2.union([z2.string(), z2.number()])),
-    vol: z2.array(z2.union([z2.string(), z2.number()]))
+  const object = z.object({
+    time: z.array(z.number()),
+    open: z.array(z.union([z.string(), z.number()])),
+    high: z.array(z.union([z.string(), z.number()])),
+    low: z.array(z.union([z.string(), z.number()])),
+    close: z.array(z.union([z.string(), z.number()])),
+    vol: z.array(z.union([z.string(), z.number()]))
   }).safeParse(result);
   if (!object.success)
     throw new MEXCError(
@@ -1424,7 +1199,7 @@ async function getDirectAccount(credentials) {
     void 0,
     credentials
   );
-  const parsed = z2.array(z2.record(z2.string(), z2.unknown())).safeParse(result);
+  const parsed = z.array(z.record(z.string(), z.unknown())).safeParse(result);
   if (!parsed.success || !parsed.data[0])
     throw new MEXCError("Data akun MEXC tidak valid.", "MEXC_INVALID_ACCOUNT");
   const row = parsed.data[0];
@@ -1447,7 +1222,7 @@ async function getDirectPositions(credentials, symbol) {
     void 0,
     credentials
   );
-  const parsed = z2.array(z2.record(z2.string(), z2.unknown())).safeParse(result);
+  const parsed = z.array(z.record(z.string(), z.unknown())).safeParse(result);
   if (!parsed.success)
     throw new MEXCError(
       "Data posisi MEXC tidak valid.",
@@ -1491,7 +1266,7 @@ async function placeDirectOrder(credentials, order) {
     body,
     credentials
   );
-  const parsed = z2.object({ orderId: z2.union([z2.string(), z2.number()]) }).safeParse(result);
+  const parsed = z.object({ orderId: z.union([z.string(), z.number()]) }).safeParse(result);
   if (!parsed.success)
     throw new MEXCError(
       "Respons order MEXC tidak valid.",
@@ -1507,7 +1282,7 @@ async function placeDirectOrder(credentials, order) {
 }
 
 // server/direct/service.ts
-import { randomUUID } from "node:crypto";
+import { createHash as createHash2, randomUUID } from "node:crypto";
 
 // client/src/lib/engine.ts
 var BARS_PER_YEAR = {
@@ -1562,7 +1337,11 @@ function atr(candles, period = 14) {
       for (let j = 1; j <= period; j++) {
         const cc = candles[j];
         const pp = candles[j - 1];
-        sum += Math.max(cc.h - cc.l, Math.abs(cc.h - pp.c), Math.abs(cc.l - pp.c));
+        sum += Math.max(
+          cc.h - cc.l,
+          Math.abs(cc.h - pp.c),
+          Math.abs(cc.l - pp.c)
+        );
       }
       prev = sum / period;
       out[i] = prev;
@@ -1599,10 +1378,14 @@ function sessionId(timestamp2) {
 }
 function higherTimeframeBias(candles, end) {
   if (end < 8) return "neutral";
-  const duration = Math.max(6e4, candles[Math.min(end, candles.length - 1)].t - candles[Math.max(0, end - 1)].t);
+  const duration = Math.max(
+    6e4,
+    candles[Math.min(end, candles.length - 1)].t - candles[Math.max(0, end - 1)].t
+  );
   const bucketMs = duration <= 5 * 6e4 ? 15 * 6e4 : 60 * 6e4;
   const closes = /* @__PURE__ */ new Map();
-  for (let i = 0; i < end; i++) closes.set(Math.floor(candles[i].t / bucketMs), candles[i].c);
+  for (let i = 0; i < end; i++)
+    closes.set(Math.floor(candles[i].t / bucketMs), candles[i].c);
   const values = [...closes.values()];
   if (values.length < 4) return "neutral";
   const recent = values.slice(-4);
@@ -1627,8 +1410,10 @@ function liquidityLevels(candles, i, look) {
   const highs = [];
   const lows = [];
   for (let j = from; j < i; j++) {
-    if (Math.abs(candles[j].h - swingHigh) <= Math.max(0.08, swingHigh * 15e-5)) highs.push(candles[j].h);
-    if (Math.abs(candles[j].l - swingLow) <= Math.max(0.08, swingLow * 15e-5)) lows.push(candles[j].l);
+    if (Math.abs(candles[j].h - swingHigh) <= Math.max(0.08, swingHigh * 15e-5))
+      highs.push(candles[j].h);
+    if (Math.abs(candles[j].l - swingLow) <= Math.max(0.08, swingLow * 15e-5))
+      lows.push(candles[j].l);
   }
   const session = sessionId(candles[i].t);
   let sessionHigh = -Infinity;
@@ -1658,8 +1443,20 @@ function liquidityLevels(candles, i, look) {
     }
   }
   const psych = psychologicalLevels(candles[i].c);
-  const bsl = Math.max(swingHigh, ...highs, sessionHigh, previousSessionHigh, ...psych.filter((level) => level > candles[i].c));
-  const ssl = Math.min(swingLow, ...lows, sessionLow, previousSessionLow, ...psych.filter((level) => level < candles[i].c));
+  const bsl = Math.max(
+    swingHigh,
+    ...highs,
+    sessionHigh,
+    previousSessionHigh,
+    ...psych.filter((level) => level > candles[i].c)
+  );
+  const ssl = Math.min(
+    swingLow,
+    ...lows,
+    sessionLow,
+    previousSessionLow,
+    ...psych.filter((level) => level < candles[i].c)
+  );
   return { bsl, ssl };
 }
 function buildStrategySignals(candles, cfg) {
@@ -1672,19 +1469,37 @@ function buildStrategySignals(candles, cfg) {
     const fast = ema(closes, Math.max(2, p.fastEma));
     const slow = ema(closes, Math.max(3, p.slowEma));
     for (let i = 1; i < n; i++) {
-      if (!Number.isFinite(fast[i]) || !Number.isFinite(slow[i]) || !Number.isFinite(atrSeries[i])) continue;
+      if (!Number.isFinite(fast[i]) || !Number.isFinite(slow[i]) || !Number.isFinite(atrSeries[i]))
+        continue;
       const crossedUp = fast[i - 1] <= slow[i - 1] && fast[i] > slow[i];
       const crossedDown = fast[i - 1] >= slow[i - 1] && fast[i] < slow[i];
       const risk = atrSeries[i] * p.atrMult;
       if (risk <= 0) continue;
-      if (crossedUp) signals[i] = { side: "buy", stop: candles[i].c - risk, target: candles[i].c + risk * p.rr, reason: "EMA cross up", ref: candles[i].c };
-      if (crossedDown) signals[i] = { side: "sell", stop: candles[i].c + risk, target: candles[i].c - risk * p.rr, reason: "EMA cross down", ref: candles[i].c };
+      if (crossedUp)
+        signals[i] = {
+          side: "buy",
+          stop: candles[i].c - risk,
+          target: candles[i].c + risk * p.rr,
+          reason: "EMA cross up",
+          ref: candles[i].c
+        };
+      if (crossedDown)
+        signals[i] = {
+          side: "sell",
+          stop: candles[i].c + risk,
+          target: candles[i].c - risk * p.rr,
+          reason: "EMA cross down",
+          ref: candles[i].c
+        };
     }
     return signals;
   }
   if (cfg.strategy === "orderflow") {
     const look = Math.max(5, Math.round(p.lookback));
-    const volAvg = sma(candles.map((c) => c.v), look);
+    const volAvg = sma(
+      candles.map((c) => c.v),
+      look
+    );
     const highest = new Array(n).fill(NaN);
     const lowest = new Array(n).fill(NaN);
     for (let i = look; i < n; i++) {
@@ -1700,15 +1515,28 @@ function buildStrategySignals(candles, cfg) {
     for (let i = look; i < n; i++) {
       const c = candles[i];
       const range = c.h - c.l;
-      if (range <= 0 || !Number.isFinite(volAvg[i]) || !Number.isFinite(atrSeries[i])) continue;
+      if (range <= 0 || !Number.isFinite(volAvg[i]) || !Number.isFinite(atrSeries[i]))
+        continue;
       const closePos = (c.c - c.l) / range;
       const volumeOk = c.v >= volAvg[i] * p.volMult;
       const risk = atrSeries[i] * p.atrMult;
       if (risk <= 0) continue;
       if (c.c > highest[i] && volumeOk && closePos > 0.6) {
-        signals[i] = { side: "buy", stop: c.c - risk, target: c.c + risk * p.rr, reason: `Breakout ${look}b + volume ${(c.v / volAvg[i]).toFixed(1)}x`, ref: c.c };
+        signals[i] = {
+          side: "buy",
+          stop: c.c - risk,
+          target: c.c + risk * p.rr,
+          reason: `Breakout ${look}b + volume ${(c.v / volAvg[i]).toFixed(1)}x`,
+          ref: c.c
+        };
       } else if (c.c < lowest[i] && volumeOk && closePos < 0.4) {
-        signals[i] = { side: "sell", stop: c.c + risk, target: c.c - risk * p.rr, reason: `Breakdown ${look}b + volume ${(c.v / volAvg[i]).toFixed(1)}x`, ref: c.c };
+        signals[i] = {
+          side: "sell",
+          stop: c.c + risk,
+          target: c.c - risk * p.rr,
+          reason: `Breakdown ${look}b + volume ${(c.v / volAvg[i]).toFixed(1)}x`,
+          ref: c.c
+        };
       }
     }
     return signals;
@@ -1728,9 +1556,21 @@ function buildStrategySignals(candles, cfg) {
       const closePos = (c.c - c.l) / range;
       const rejectionBuffer = atrNow * 0.08;
       if (Number.isFinite(ssl) && c.l < ssl - rejectionBuffer && c.c > ssl && closePos >= 0.45) {
-        sweeps.push({ side: "buy", index: i, extreme: c.l, level: ssl, bias: higherTimeframeBias(candles, i) });
+        sweeps.push({
+          side: "buy",
+          index: i,
+          extreme: c.l,
+          level: ssl,
+          bias: higherTimeframeBias(candles, i)
+        });
       } else if (Number.isFinite(bsl) && c.h > bsl + rejectionBuffer && c.c < bsl && closePos <= 0.55) {
-        sweeps.push({ side: "sell", index: i, extreme: c.h, level: bsl, bias: higherTimeframeBias(candles, i) });
+        sweeps.push({
+          side: "sell",
+          index: i,
+          extreme: c.h,
+          level: bsl,
+          bias: higherTimeframeBias(candles, i)
+        });
       }
       for (let s = sweeps.length - 1; s >= 0; s--) {
         const sweep = sweeps[s];
@@ -1748,7 +1588,13 @@ function buildStrategySignals(candles, cfg) {
           const entry2 = sweep.entry;
           const touched = sweep.side === "buy" ? bar.l <= sweep.zoneHi && bar.h >= sweep.zoneLo && bar.c >= entry2 : bar.h >= sweep.zoneLo && bar.l <= sweep.zoneHi && bar.c <= entry2;
           if (touched) {
-            signals[i] = { side: sweep.side, stop: sweep.stop, target: sweep.target, reason: `${sweep.side === "buy" ? "SSL" : "BSL"} sweep \u2192 ${sweep.side === "buy" ? "bullish" : "bearish"} MSS + displacement \u2192 ${sweep.hasFvg ? "FVG" : "order block"} retrace`, ref: entry2 };
+            signals[i] = {
+              side: sweep.side,
+              stop: sweep.stop,
+              target: sweep.target,
+              reason: `${sweep.side === "buy" ? "SSL" : "BSL"} sweep \u2192 ${sweep.side === "buy" ? "bullish" : "bearish"} MSS + displacement \u2192 ${sweep.hasFvg ? "FVG" : "order block"} retrace`,
+              ref: entry2
+            };
             sweeps.splice(s, 1);
           }
           continue;
@@ -1763,7 +1609,8 @@ function buildStrategySignals(candles, cfg) {
         const hasFvg = Number.isFinite(fvgLo) && Number.isFinite(fvgHi) && fvgHi > fvgLo;
         const zoneLo = hasFvg ? Math.min(fvgLo, fvgHi) : Math.min(bar.o, bar.c);
         const zoneHi = hasFvg ? Math.max(fvgLo, fvgHi) : Math.max(bar.o, bar.c);
-        if (!Number.isFinite(zoneLo) || !Number.isFinite(zoneHi) || zoneHi <= zoneLo) continue;
+        if (!Number.isFinite(zoneLo) || !Number.isFinite(zoneHi) || zoneHi <= zoneLo)
+          continue;
         const entry = (zoneLo + zoneHi) / 2;
         const stop = sweep.side === "buy" ? sweep.extreme - atrNow * 0.25 : sweep.extreme + atrNow * 0.25;
         const risk = Math.abs(entry - stop);
@@ -1784,12 +1631,16 @@ function buildStrategySignals(candles, cfg) {
   }
   if (cfg.strategy === "breakout") {
     const look = Math.max(5, Math.round(p.lookback));
-    const volAvg = sma(candles.map((c) => c.v), look);
+    const volAvg = sma(
+      candles.map((c) => c.v),
+      look
+    );
     for (let i = look; i < n; i++) {
       const c = candles[i];
       const range = c.h - c.l;
       const body = Math.abs(c.c - c.o);
-      if (range <= 0 || !Number.isFinite(volAvg[i]) || !Number.isFinite(atrSeries[i])) continue;
+      if (range <= 0 || !Number.isFinite(volAvg[i]) || !Number.isFinite(atrSeries[i]))
+        continue;
       let priorHigh = -Infinity;
       let priorLow = Infinity;
       for (let j = i - look; j < i; j++) {
@@ -1845,7 +1696,13 @@ function buildStrategySignals(candles, cfg) {
           if (!signals[i] && Number.isFinite(atrSeries[i])) {
             const stop = Math.min(gap.lo, bar.l) - atrSeries[i] * 0.25;
             const entry = mid;
-            signals[i] = { side: "buy", stop, target: entry + (entry - stop) * p.rr, reason: "FVG bullish retrace 50%", ref: entry };
+            signals[i] = {
+              side: "buy",
+              stop,
+              target: entry + (entry - stop) * p.rr,
+              reason: "FVG bullish retrace 50%",
+              ref: entry
+            };
           }
           gaps.splice(g, 1);
           continue;
@@ -1854,12 +1711,19 @@ function buildStrategySignals(candles, cfg) {
           if (!signals[i] && Number.isFinite(atrSeries[i])) {
             const stop = Math.max(gap.hi, bar.h) + atrSeries[i] * 0.25;
             const entry = mid;
-            signals[i] = { side: "sell", stop, target: entry - (stop - entry) * p.rr, reason: "FVG bearish retrace 50%", ref: entry };
+            signals[i] = {
+              side: "sell",
+              stop,
+              target: entry - (stop - entry) * p.rr,
+              reason: "FVG bearish retrace 50%",
+              ref: entry
+            };
           }
           gaps.splice(g, 1);
           continue;
         }
-        if (gap.side === "buy" && bar.c < gap.lo || gap.side === "sell" && bar.c > gap.hi) gaps.splice(g, 1);
+        if (gap.side === "buy" && bar.c < gap.lo || gap.side === "sell" && bar.c > gap.hi)
+          gaps.splice(g, 1);
       }
       const a = candles[i - 2];
       const c = candles[i];
@@ -1877,11 +1741,23 @@ function buildStrategySignals(candles, cfg) {
   for (let i = 1; i < n; i++) {
     const bar = candles[i];
     while (hiPtr < highs.length && highs[hiPtr] < i - 1) {
-      levels.push({ price: candles[highs[hiPtr]].h, kind: "res", broken: false, born: highs[hiPtr], tested: false });
+      levels.push({
+        price: candles[highs[hiPtr]].h,
+        kind: "res",
+        broken: false,
+        born: highs[hiPtr],
+        tested: false
+      });
       hiPtr++;
     }
     while (loPtr < lows.length && lows[loPtr] < i - 1) {
-      levels.push({ price: candles[lows[loPtr]].l, kind: "sup", broken: false, born: lows[loPtr], tested: false });
+      levels.push({
+        price: candles[lows[loPtr]].l,
+        kind: "sup",
+        broken: false,
+        born: lows[loPtr],
+        tested: false
+      });
       loPtr++;
     }
     if (levels.length > 12) levels.splice(0, levels.length - 12);
@@ -1896,7 +1772,13 @@ function buildStrategySignals(candles, cfg) {
           lv.tested = true;
           if (!signals[i] && Number.isFinite(atrSeries[i])) {
             const stop = lv.price - atrSeries[i] * Math.max(0.6, p.atrMult * 0.5);
-            signals[i] = { side: "buy", stop, target: lv.price + (lv.price - stop) * p.rr, reason: `Retest resistance ${lv.price.toFixed(2)}`, ref: lv.price };
+            signals[i] = {
+              side: "buy",
+              stop,
+              target: lv.price + (lv.price - stop) * p.rr,
+              reason: `Retest resistance ${lv.price.toFixed(2)}`,
+              ref: lv.price
+            };
           }
         }
       } else {
@@ -1907,7 +1789,13 @@ function buildStrategySignals(candles, cfg) {
           lv.tested = true;
           if (!signals[i] && Number.isFinite(atrSeries[i])) {
             const stop = lv.price + atrSeries[i] * Math.max(0.6, p.atrMult * 0.5);
-            signals[i] = { side: "sell", stop, target: lv.price - (stop - lv.price) * p.rr, reason: `Retest support ${lv.price.toFixed(2)}`, ref: lv.price };
+            signals[i] = {
+              side: "sell",
+              stop,
+              target: lv.price - (stop - lv.price) * p.rr,
+              reason: `Retest support ${lv.price.toFixed(2)}`,
+              ref: lv.price
+            };
           }
         }
       }
@@ -1920,7 +1808,12 @@ function buildStrategySignals(candles, cfg) {
 import { and as and2, desc as desc2, eq as eq2, isNull, lt, or } from "drizzle-orm";
 
 // server/direct/crypto.ts
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes
+} from "node:crypto";
 var VERSION = "v1";
 var SecretBoxError = class extends Error {
   constructor(message, code) {
@@ -1950,7 +1843,10 @@ function sealSecret(plain, associatedData) {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);
   cipher.setAAD(Buffer.from(associatedData, "utf8"));
-  const encrypted = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+  const encrypted = Buffer.concat([
+    cipher.update(plain, "utf8"),
+    cipher.final()
+  ]);
   const tag = cipher.getAuthTag();
   return [
     VERSION,
@@ -1962,7 +1858,10 @@ function sealSecret(plain, associatedData) {
 function openSecret(sealed, associatedData) {
   const parts = sealed.split(".");
   if (parts.length !== 4 || parts[0] !== VERSION) {
-    throw new SecretBoxError("Format secret tersimpan tidak valid.", "SECRET_INVALID");
+    throw new SecretBoxError(
+      "Format secret tersimpan tidak valid.",
+      "SECRET_INVALID"
+    );
   }
   const [, ivPart, tagPart, dataPart] = parts;
   try {
@@ -2025,9 +1924,18 @@ async function saveExchangeAccount(input) {
     apiSecretSealed,
     keyFingerprint: fingerprint
   }).onDuplicateKeyUpdate({
-    set: { label: input.label, apiKeySealed, apiSecretSealed, keyFingerprint: fingerprint }
+    set: {
+      label: input.label,
+      apiKeySealed,
+      apiSecretSealed,
+      keyFingerprint: fingerprint
+    }
   });
-  return { label: input.label, keyFingerprint: fingerprint, environment: input.environment };
+  return {
+    label: input.label,
+    keyFingerprint: fingerprint,
+    environment: input.environment
+  };
 }
 async function getExchangeAccount(userId, environment) {
   const db = await requireDb();
@@ -2040,7 +1948,11 @@ async function getExchangeAccount(userId, environment) {
   ).limit(1);
   const row = rows[0];
   if (!row) return null;
-  const bound = aad(row.userId, row.exchange, row.environment);
+  const bound = aad(
+    row.userId,
+    row.exchange,
+    row.environment
+  );
   return {
     id: row.id,
     userId: row.userId,
@@ -2104,14 +2016,19 @@ async function claimAutoConfig(id, token, leaseUntil) {
     and2(
       eq2(directAutoConfigs.id, id),
       eq2(directAutoConfigs.state, "running"),
-      or(isNull(directAutoConfigs.leaseUntil), lt(directAutoConfigs.leaseUntil, Date.now()))
+      or(
+        isNull(directAutoConfigs.leaseUntil),
+        lt(directAutoConfigs.leaseUntil, Date.now())
+      )
     )
   );
   return Number(result.affectedRows ?? 0) === 1;
 }
 async function releaseAutoConfig(id, token) {
   const db = await requireDb();
-  await db.update(directAutoConfigs).set({ leaseToken: null, leaseUntil: null }).where(and2(eq2(directAutoConfigs.id, id), eq2(directAutoConfigs.leaseToken, token)));
+  await db.update(directAutoConfigs).set({ leaseToken: null, leaseUntil: null }).where(
+    and2(eq2(directAutoConfigs.id, id), eq2(directAutoConfigs.leaseToken, token))
+  );
 }
 async function logDirectOrder(entry) {
   const db = await requireDb();
@@ -2130,10 +2047,10 @@ var DirectTradeError = class extends Error {
     this.name = "DirectTradeError";
   }
 };
-function assertEnvironmentAllowed(environment) {
-  if (environment === "live" && !ENV.directLiveEnabled) {
+function assertLiveAllowed() {
+  if (!ENV.directLiveEnabled) {
     throw new DirectTradeError(
-      "Trading Live direct dinonaktifkan. Aktifkan DIRECT_LIVE_ENABLED=true hanya setelah uji Demo stabil.",
+      "Trading Live direct dinonaktifkan. Aktifkan DIRECT_LIVE_ENABLED=true hanya setelah audit dan uji selesai.",
       "LIVE_DISABLED"
     );
   }
@@ -2155,40 +2072,43 @@ async function connectExchange(input) {
   const credentials = {
     apiKey: input.apiKey.trim(),
     apiSecret: input.apiSecret.trim(),
-    environment: input.environment
+    environment: "live"
   };
   if (credentials.apiKey.length < 8 || credentials.apiSecret.length < 8) {
-    throw new DirectTradeError("API key/secret terlalu pendek.", "INVALID_CREDENTIALS");
+    throw new DirectTradeError(
+      "API key/secret terlalu pendek.",
+      "INVALID_CREDENTIALS"
+    );
   }
   const account = await getDirectAccount(credentials);
   await saveExchangeAccount({
     userId: input.userId,
     exchange: "mexc",
-    environment: input.environment,
+    environment: "live",
     label: input.label,
     apiKey: credentials.apiKey,
     apiSecret: credentials.apiSecret
   });
   return {
-    environment: input.environment,
+    environment: "live",
     label: input.label,
     equity: account.equity,
     availableBalance: account.availableBalance
   };
 }
-async function disconnectExchange(userId, environment) {
-  await deleteExchangeAccount(userId, environment);
+async function disconnectExchange(userId) {
+  await deleteExchangeAccount(userId, "live");
   return { ok: true };
 }
-async function getDirectOverview(userId, environment) {
+async function getDirectOverview(userId) {
   const [accounts, account] = await Promise.all([
     listExchangeAccounts(userId),
-    getExchangeAccount(userId, environment).catch(() => null)
+    getExchangeAccount(userId, "live").catch(() => null)
   ]);
   if (!account) {
     return {
       connected: false,
-      environment,
+      environment: "live",
       liveEnabled: ENV.directLiveEnabled,
       accounts
     };
@@ -2200,7 +2120,7 @@ async function getDirectOverview(userId, environment) {
   ]);
   return {
     connected: true,
-    environment,
+    environment: "live",
     liveEnabled: ENV.directLiveEnabled,
     label: account.label,
     keyFingerprint: account.keyFingerprint,
@@ -2209,34 +2129,16 @@ async function getDirectOverview(userId, environment) {
     positions
   };
 }
-async function getDirectMarket(environment) {
-  return getDirectInstruments(environment);
-}
-var confirmations = /* @__PURE__ */ new Map();
-function issueDirectConfirmation(userId, payload) {
-  const token = `${randomUUID()}${randomUUID().replaceAll("-", "")}`;
-  const expiresAt = Date.now() + 9e4;
-  confirmations.set(token, { userId, payload, expiresAt });
-  return { token, expiresAt };
-}
-function consumeDirectConfirmation(userId, token, payload) {
-  const stored = confirmations.get(token);
-  confirmations.delete(token);
-  return Boolean(
-    stored && stored.userId === userId && stored.expiresAt > Date.now() && JSON.stringify(stored.payload) === JSON.stringify(payload)
-  );
-}
-function instrumentOf(instruments, symbol) {
-  const instrument = instruments.find((item) => item.symbol === normalizeMexcSymbol(symbol));
-  if (!instrument) {
-    throw new DirectTradeError("Simbol tidak didukung untuk direct trading.", "UNSUPPORTED_SYMBOL");
-  }
-  return instrument;
+async function getDirectMarket() {
+  return getDirectInstruments();
 }
 function validateOrderShape(instrument, order) {
   const { qty, side, stopLoss, takeProfit } = order;
   if (instrument.status !== "Trading" || !Number.isFinite(instrument.tickSize) || instrument.tickSize <= 0 || !Number.isFinite(instrument.qtyStep) || instrument.qtyStep <= 0 || !Number.isFinite(instrument.minQty) || !Number.isFinite(instrument.maxQty) || instrument.minQty <= 0 || instrument.maxQty < instrument.minQty) {
-    throw new DirectTradeError("Instrumen exchange tidak sedang tradeable.", "INSTRUMENT_NOT_TRADEABLE");
+    throw new DirectTradeError(
+      "Instrumen exchange tidak sedang tradeable.",
+      "INSTRUMENT_NOT_TRADEABLE"
+    );
   }
   if (!Number.isFinite(qty) || qty <= 0) {
     throw new DirectTradeError("Quantity tidak valid.", "INVALID_QTY");
@@ -2259,16 +2161,28 @@ function validateOrderShape(instrument, order) {
     throw new DirectTradeError("Take profit tidak valid.", "INVALID_TARGET");
   }
   if (side === "buy" && stopLoss !== null && stopLoss >= reference) {
-    throw new DirectTradeError("Stop loss BUY harus di bawah harga ask.", "INVALID_STOP");
+    throw new DirectTradeError(
+      "Stop loss BUY harus di bawah harga ask.",
+      "INVALID_STOP"
+    );
   }
   if (side === "sell" && stopLoss !== null && stopLoss <= reference) {
-    throw new DirectTradeError("Stop loss SELL harus di atas harga bid.", "INVALID_STOP");
+    throw new DirectTradeError(
+      "Stop loss SELL harus di atas harga bid.",
+      "INVALID_STOP"
+    );
   }
   if (side === "buy" && takeProfit !== null && takeProfit <= reference) {
-    throw new DirectTradeError("Take profit BUY harus di atas harga ask.", "INVALID_TARGET");
+    throw new DirectTradeError(
+      "Take profit BUY harus di atas harga ask.",
+      "INVALID_TARGET"
+    );
   }
   if (side === "sell" && takeProfit !== null && takeProfit >= reference) {
-    throw new DirectTradeError("Take profit SELL harus di bawah harga bid.", "INVALID_TARGET");
+    throw new DirectTradeError(
+      "Take profit SELL harus di bawah harga bid.",
+      "INVALID_TARGET"
+    );
   }
   const notional = rounded * reference;
   if (notional > ENV.directMaxNotionalUsdt) {
@@ -2279,119 +2193,21 @@ function validateOrderShape(instrument, order) {
   }
   return { qty: rounded, notional, reference };
 }
-async function placeOrder(userId, input) {
-  assertEnvironmentAllowed(input.environment);
-  const account = await getExchangeAccount(userId, input.environment);
-  const credentials = credentialsOf(account);
-  const instruments = await getDirectInstruments(input.environment);
-  const instrument = instrumentOf(instruments, input.symbol);
-  const { qty } = validateOrderShape(instrument, input);
-  const payload = {
-    environment: input.environment,
-    symbol: input.symbol,
-    side: input.side,
-    qty,
-    stopLoss: input.stopLoss,
-    takeProfit: input.takeProfit
-  };
-  if (input.environment === "live" && (!input.liveConfirmation || !consumeDirectConfirmation(userId, input.liveConfirmation, payload))) {
-    throw new DirectTradeError(
-      "Order Live memerlukan konfirmasi server yang valid.",
-      "LIVE_CONFIRMATION_REQUIRED"
-    );
-  }
-  const orderLinkId = `xauterm_${randomUUID().replaceAll("-", "").slice(0, 30)}`;
-  try {
-    const result = await placeDirectOrder(credentials, {
-      symbol: payload.symbol,
-      side: payload.side,
-      qty,
-      stopLoss: payload.stopLoss,
-      takeProfit: payload.takeProfit,
-      orderLinkId
-    });
-    await logDirectOrder({
-      userId,
-      environment: payload.environment,
-      symbol: payload.symbol,
-      side: payload.side,
-      qty,
-      stopLoss: payload.stopLoss,
-      takeProfit: payload.takeProfit,
-      exchangeOrderId: result.orderId,
-      status: "submitted"
-    });
-    return result;
-  } catch (error) {
-    await logDirectOrder({
-      userId,
-      environment: payload.environment,
-      symbol: payload.symbol,
-      side: payload.side,
-      qty,
-      stopLoss: payload.stopLoss,
-      takeProfit: payload.takeProfit,
-      status: "rejected",
-      message: error instanceof Error ? error.message.slice(0, 500) : "order gagal"
-    }).catch(() => void 0);
-    throw error;
-  }
-}
-async function closePosition(userId, input) {
-  assertEnvironmentAllowed(input.environment);
-  const account = await getExchangeAccount(userId, input.environment);
-  const credentials = credentialsOf(account);
-  const positions = await getDirectPositions(credentials, input.symbol);
-  const position = positions[0];
-  if (!position) throw new DirectTradeError("Tidak ada posisi untuk ditutup.", "NO_POSITION");
-  const payload = {
-    environment: input.environment,
-    symbol: position.symbol,
-    side: position.side === "buy" ? "sell" : "buy",
-    qty: position.size,
-    stopLoss: null,
-    takeProfit: null
-  };
-  if (input.environment === "live" && (!input.liveConfirmation || !consumeDirectConfirmation(userId, input.liveConfirmation, payload))) {
-    throw new DirectTradeError(
-      "Close Live memerlukan konfirmasi server yang valid.",
-      "LIVE_CONFIRMATION_REQUIRED"
-    );
-  }
-  const result = await placeDirectOrder(credentials, {
-    symbol: position.symbol,
-    side: payload.side,
-    qty: position.size,
-    stopLoss: null,
-    takeProfit: null,
-    orderLinkId: `xauterm_close_${randomUUID().replaceAll("-", "").slice(0, 24)}`,
-    reduceOnly: true
-  });
-  await logDirectOrder({
-    userId,
-    environment: input.environment,
-    symbol: position.symbol,
-    side: payload.side,
-    qty: position.size,
-    status: "closed",
-    exchangeOrderId: result.orderId
-  });
-  return result;
-}
 async function getOrderLogs(userId) {
   return listDirectOrderLogs(userId);
 }
 async function startAutoTrade(input) {
-  assertEnvironmentAllowed(input.environment);
-  const account = await getExchangeAccount(input.userId, input.environment);
+  assertLiveAllowed();
+  const account = await getExchangeAccount(input.userId, "live");
   credentialsOf(account);
   const symbol = normalizeMexcSymbol(input.symbol);
-  const id = `direct_${input.userId}_${input.environment}_${symbol}_${input.timeframe}`.slice(0, 80);
+  const configKey = `${input.userId}:mexc:live:${symbol}:${input.timeframe}`;
+  const id = `direct_${createHash2("sha256").update(configKey).digest("hex")}`;
   await upsertAutoConfig({
     id,
     userId: input.userId,
     exchange: "mexc",
-    environment: input.environment,
+    environment: "live",
     symbol,
     timeframe: input.timeframe,
     strategy: input.strategy.strategy,
@@ -2412,9 +2228,15 @@ async function startAutoTrade(input) {
 async function stopAutoTrade(userId, id) {
   const config = await getAutoConfig(id);
   if (!config || config.userId !== userId) {
-    throw new DirectTradeError("Konfigurasi auto-trade tidak ditemukan.", "NOT_FOUND");
+    throw new DirectTradeError(
+      "Konfigurasi auto-trade tidak ditemukan.",
+      "NOT_FOUND"
+    );
   }
-  await updateAutoConfig(id, { state: "stopped", lastReason: "dihentikan oleh user" });
+  await updateAutoConfig(id, {
+    state: "stopped",
+    lastReason: "dihentikan oleh user"
+  });
   return { ok: true };
 }
 async function getAutoTradeStatus(userId) {
@@ -2450,15 +2272,14 @@ async function tickOne(config) {
     lastError: null
   };
   try {
-    if (config.environment === "live" && !ENV.directLiveEnabled) {
+    if (!ENV.directLiveEnabled) {
       patch.lastReason = "Live direct dinonaktifkan server";
       return patch;
     }
-    const account = await getExchangeAccount(config.userId, config.environment);
+    const account = await getExchangeAccount(config.userId, "live");
     const credentials = credentialsOf(account);
     const timeframe = config.timeframe;
     const candles = await getDirectCandles(
-      credentials.environment,
       config.symbol,
       timeframe,
       config.bars
@@ -2479,8 +2300,10 @@ async function tickOne(config) {
       patch.lastReason = "tidak ada signal";
       return patch;
     }
-    const instruments = await getDirectInstruments(credentials.environment);
-    const instrument = instruments.find((item) => item.symbol === normalizeMexcSymbol(config.symbol));
+    const instruments = await getDirectInstruments();
+    const instrument = instruments.find(
+      (item) => item.symbol === normalizeMexcSymbol(config.symbol)
+    );
     if (!instrument) {
       patch.lastReason = "instrumen tidak tersedia";
       return patch;
@@ -2519,11 +2342,20 @@ async function tickOne(config) {
       patch.lastReason = "sizing tidak aman";
       return patch;
     }
-    const orderLinkId = `xauterm_auto_${config.id.slice(-18)}_${barTime}`.slice(0, 36);
+    const validated = validateOrderShape(instrument, {
+      side: signal.side,
+      qty,
+      stopLoss: signal.stop,
+      takeProfit: signal.target
+    });
+    const orderLinkId = `xauterm_auto_${config.id.slice(-18)}_${barTime}`.slice(
+      0,
+      36
+    );
     const result = await placeDirectOrder(credentials, {
       symbol: config.symbol,
       side: signal.side,
-      qty,
+      qty: validated.qty,
       stopLoss: signal.stop,
       takeProfit: signal.target,
       orderLinkId
@@ -2534,10 +2366,10 @@ async function tickOne(config) {
     await logDirectOrder({
       userId: config.userId,
       configId: config.id,
-      environment: credentials.environment,
+      environment: config.environment,
       symbol: config.symbol,
       side: signal.side,
-      qty,
+      qty: validated.qty,
       stopLoss: signal.stop,
       takeProfit: signal.target,
       exchangeOrderId: result.orderId,
@@ -2566,9 +2398,16 @@ async function tickAutoTrade(options) {
   const results = [];
   for (const config of configs) {
     const leaseToken = randomUUID();
-    const claimed = await claimAutoConfig(config.id, leaseToken, Date.now() + 18e4);
+    const claimed = await claimAutoConfig(
+      config.id,
+      leaseToken,
+      Date.now() + 18e4
+    );
     if (!claimed) {
-      results.push({ id: config.id, reason: "tick sedang diproses worker lain" });
+      results.push({
+        id: config.id,
+        reason: "tick sedang diproses worker lain"
+      });
       continue;
     }
     try {
@@ -2587,29 +2426,35 @@ async function tickAutoTrade(options) {
 }
 
 // server/routers.ts
-var timeframeSchema = z3.enum(["1m", "5m", "15m", "1h"]);
-var clientIdSchema = z3.string().regex(/^cli_[a-z0-9_]{8,60}$/, "clientId tidak valid");
-var strategySchema = z3.enum(["orderflow", "liquidity", "imbalance", "snr", "emacross", "breakout"]);
-var orderSideSchema = z3.enum(["buy", "sell"]);
-var strategyParamsSchema = z3.object({
-  riskPct: z3.number().finite().min(0.1).max(100),
-  rr: z3.number().finite().min(0.5).max(20),
-  fastEma: z3.number().int().min(2).max(400),
-  slowEma: z3.number().int().min(3).max(400),
-  lookback: z3.number().int().min(3).max(240),
-  volMult: z3.number().finite().min(0.2).max(10),
-  atrMult: z3.number().finite().min(0.2).max(10)
+var timeframeSchema = z2.enum(["1m", "5m", "15m", "1h"]);
+var clientIdSchema = z2.string().regex(/^cli_[a-z0-9_]{8,60}$/, "clientId tidak valid");
+var strategySchema = z2.enum([
+  "orderflow",
+  "liquidity",
+  "imbalance",
+  "snr",
+  "emacross",
+  "breakout"
+]);
+var strategyParamsSchema = z2.object({
+  riskPct: z2.number().finite().min(0.1).max(100),
+  rr: z2.number().finite().min(0.5).max(20),
+  fastEma: z2.number().int().min(2).max(400),
+  slowEma: z2.number().int().min(3).max(400),
+  lookback: z2.number().int().min(3).max(240),
+  volMult: z2.number().finite().min(0.2).max(10),
+  atrMult: z2.number().finite().min(0.2).max(10)
 });
-var autoTradeStrategySchema = z3.object({
+var autoTradeStrategySchema = z2.object({
   strategy: strategySchema,
   params: strategyParamsSchema,
   interval: timeframeSchema,
-  bars: z3.number().int().min(60).max(3e3),
-  balance: z3.number().finite().positive(),
-  spread: z3.number().finite().nonnegative(),
-  commissionPerLot: z3.number().finite().nonnegative()
+  bars: z2.number().int().min(60).max(3e3),
+  balance: z2.number().finite().positive(),
+  spread: z2.number().finite().nonnegative(),
+  commissionPerLot: z2.number().finite().nonnegative()
 });
-var jsonText = (max) => z3.string().max(max).refine((value) => {
+var jsonText = (max) => z2.string().max(max).refine((value) => {
   try {
     const parsed = JSON.parse(value);
     return parsed !== null && typeof parsed === "object";
@@ -2617,27 +2462,20 @@ var jsonText = (max) => z3.string().max(max).refine((value) => {
     return false;
   }
 }, "payload JSON tidak valid");
-var directEnvironmentSchema = z3.enum(["demo", "live"]);
-var directSymbolSchema = z3.enum(["XAUT_USDT", "PAXG_USDT", "BTC_USDT"]);
-var directOrderSchema = z3.object({
-  environment: directEnvironmentSchema,
-  symbol: directSymbolSchema,
-  side: orderSideSchema,
-  qty: z3.number().finite().positive().max(1e3),
-  stopLoss: z3.number().finite().positive().nullable(),
-  takeProfit: z3.number().finite().positive().nullable()
-});
+var directSymbolSchema = z2.enum(["XAUT_USDT", "PAXG_USDT", "BTC_USDT"]);
 function mapDirectError(error) {
   if (error instanceof DirectTradeError || error instanceof DirectStoreError) {
-    throw new TRPCError3({ code: "PRECONDITION_FAILED", message: error.message });
+    throw new TRPCError2({
+      code: "PRECONDITION_FAILED",
+      message: error.message
+    });
   }
   if (error instanceof MEXCError) {
-    throw new TRPCError3({ code: "BAD_GATEWAY", message: error.message });
+    throw new TRPCError2({ code: "BAD_GATEWAY", message: error.message });
   }
   throw error;
 }
 var appRouter = router({
-  system: systemRouter,
   auth: router({
     me: publicProcedure.query((opts) => opts.ctx.user),
     logout: publicProcedure.mutation(({ ctx }) => {
@@ -2646,19 +2484,6 @@ var appRouter = router({
       return {
         success: true
       };
-    })
-  }),
-  voice: router({
-    transcribe: protectedProcedure.input(z3.object({
-      audioUrl: z3.string().url().max(2048),
-      language: z3.string().trim().min(2).max(16).optional(),
-      prompt: z3.string().trim().max(2e3).optional()
-    })).mutation(async ({ input }) => {
-      const result = await transcribeAudio(input);
-      if ("error" in result) {
-        throw new TRPCError3({ code: "BAD_REQUEST", message: result.error, cause: result });
-      }
-      return result;
     })
   }),
   market: router({
@@ -2670,9 +2495,9 @@ var appRouter = router({
       }
     }),
     candles: publicProcedure.input(
-      z3.object({
+      z2.object({
         interval: timeframeSchema.default("5m"),
-        limit: z3.number().int().min(60).max(3e3).default(240)
+        limit: z2.number().int().min(60).max(3e3).default(240)
       })
     ).query(async ({ input }) => {
       const interval = isTimeframe(input.interval) ? input.interval : "5m";
@@ -2681,54 +2506,36 @@ var appRouter = router({
     })
   }),
   direct: router({
-    overview: protectedProcedure.input(z3.object({ environment: directEnvironmentSchema })).query(async ({ ctx, input }) => {
+    overview: protectedProcedure.query(async ({ ctx }) => {
       try {
-        return await getDirectOverview(ctx.user.openId, input.environment);
+        return await getDirectOverview(ctx.user.openId);
       } catch (error) {
         mapDirectError(error);
       }
     }),
-    market: protectedProcedure.input(z3.object({ environment: directEnvironmentSchema })).query(async ({ input }) => {
+    market: protectedProcedure.query(async () => {
       try {
-        return await getDirectMarket(input.environment);
+        return await getDirectMarket();
       } catch (error) {
         mapDirectError(error);
       }
     }),
-    connect: protectedProcedure.input(z3.object({
-      environment: directEnvironmentSchema,
-      label: z3.string().trim().min(1).max(96),
-      apiKey: z3.string().trim().min(8).max(200),
-      apiSecret: z3.string().trim().min(8).max(400)
-    })).mutation(async ({ ctx, input }) => {
+    connect: protectedProcedure.input(
+      z2.object({
+        label: z2.string().trim().min(1).max(96),
+        apiKey: z2.string().trim().min(8).max(200),
+        apiSecret: z2.string().trim().min(8).max(400)
+      })
+    ).mutation(async ({ ctx, input }) => {
       try {
         return await connectExchange({ ...input, userId: ctx.user.openId });
       } catch (error) {
         mapDirectError(error);
       }
     }),
-    disconnect: protectedProcedure.input(z3.object({ environment: directEnvironmentSchema })).mutation(async ({ ctx, input }) => {
+    disconnect: protectedProcedure.mutation(async ({ ctx }) => {
       try {
-        return await disconnectExchange(ctx.user.openId, input.environment);
-      } catch (error) {
-        mapDirectError(error);
-      }
-    }),
-    confirmLive: protectedProcedure.input(directOrderSchema.extend({ environment: z3.literal("live") })).mutation(({ ctx, input }) => issueDirectConfirmation(ctx.user.openId, input)),
-    placeOrder: protectedProcedure.input(directOrderSchema.extend({ liveConfirmation: z3.string().min(32).max(128).optional() })).mutation(async ({ ctx, input }) => {
-      try {
-        return await placeOrder(ctx.user.openId, input);
-      } catch (error) {
-        mapDirectError(error);
-      }
-    }),
-    closePosition: protectedProcedure.input(z3.object({
-      environment: directEnvironmentSchema,
-      symbol: directSymbolSchema,
-      liveConfirmation: z3.string().min(32).max(128).optional()
-    })).mutation(async ({ ctx, input }) => {
-      try {
-        return await closePosition(ctx.user.openId, input);
+        return await disconnectExchange(ctx.user.openId);
       } catch (error) {
         mapDirectError(error);
       }
@@ -2747,88 +2554,64 @@ var appRouter = router({
         mapDirectError(error);
       }
     }),
-    startAuto: protectedProcedure.input(z3.object({
-      environment: directEnvironmentSchema,
-      symbol: directSymbolSchema,
-      timeframe: timeframeSchema,
-      strategy: autoTradeStrategySchema,
-      maxSpread: z3.number().finite().nonnegative().max(1e3),
-      maxPositions: z3.number().int().min(1).max(10),
-      dailyLossPct: z3.number().finite().min(0).max(100),
-      riskPct: z3.number().finite().min(0.1).max(10),
-      candleLimit: z3.number().int().min(60).max(1e3).optional()
-    })).mutation(async ({ ctx, input }) => {
+    startAuto: protectedProcedure.input(
+      z2.object({
+        symbol: directSymbolSchema,
+        timeframe: timeframeSchema,
+        strategy: autoTradeStrategySchema,
+        maxSpread: z2.number().finite().nonnegative().max(1e3),
+        maxPositions: z2.number().int().min(1).max(10),
+        dailyLossPct: z2.number().finite().min(0).max(100),
+        riskPct: z2.number().finite().min(0.1).max(10),
+        candleLimit: z2.number().int().min(60).max(1e3).optional()
+      })
+    ).mutation(async ({ ctx, input }) => {
       try {
         return await startAutoTrade({ ...input, userId: ctx.user.openId });
       } catch (error) {
         mapDirectError(error);
       }
     }),
-    stopAuto: protectedProcedure.input(z3.object({ id: z3.string().min(1).max(80) })).mutation(async ({ ctx, input }) => {
+    stopAuto: protectedProcedure.input(z2.object({ id: z2.string().min(1).max(80) })).mutation(async ({ ctx, input }) => {
       try {
         return await stopAutoTrade(ctx.user.openId, input.id);
       } catch (error) {
         mapDirectError(error);
       }
-    }),
-    tickNow: protectedProcedure.input(z3.object({ id: z3.string().min(1).max(80) })).mutation(async ({ ctx, input }) => {
-      try {
-        return await tickAutoTrade({ configId: input.id, userId: ctx.user.openId });
-      } catch (error) {
-        mapDirectError(error);
-      }
-    })
-  }),
-  terminal: router({
-    load: protectedProcedure.input(z3.object({ clientId: clientIdSchema }).optional()).query(async ({ ctx }) => {
-      const row = await getTerminalState(ctx.user.openId);
-      if (!row) return null;
-      try {
-        return {
-          state: JSON.parse(row.state),
-          updatedAt: row.updatedAt.getTime()
-        };
-      } catch {
-        return null;
-      }
-    }),
-    save: protectedProcedure.input(
-      z3.object({
-        clientId: clientIdSchema.optional(),
-        state: jsonText(4e5)
-      })
-    ).mutation(async ({ ctx, input }) => {
-      const ok = await saveTerminalState(ctx.user.openId, input.state);
-      return { ok };
     })
   }),
   backtest: router({
     saveRun: protectedProcedure.input(
-      z3.object({
+      z2.object({
         clientId: clientIdSchema,
         strategy: strategySchema,
-        strategyLabel: z3.string().min(1).max(96),
+        strategyLabel: z2.string().min(1).max(96),
         timeframe: timeframeSchema,
-        bars: z3.number().int().min(60).max(3e3),
+        bars: z2.number().int().min(60).max(3e3),
         params: jsonText(2e4),
         metrics: jsonText(4e4),
         trades: jsonText(3e5),
         equity: jsonText(2e5),
-        netProfit: z3.number().finite().int(),
-        winRate: z3.number().finite().int().min(0).max(100)
+        netProfit: z2.number().finite().int(),
+        winRate: z2.number().finite().int().min(0).max(100)
       })
     ).mutation(async ({ ctx, input }) => {
-      const id = await saveBacktestRun({ ...input, clientId: ctx.user.openId });
+      const id = await saveBacktestRun({
+        ...input,
+        clientId: ctx.user.openId
+      });
       return { id };
     }),
-    listRuns: protectedProcedure.input(z3.object({ clientId: clientIdSchema.optional() }).optional()).query(async ({ ctx }) => {
+    listRuns: protectedProcedure.input(z2.object({ clientId: clientIdSchema.optional() }).optional()).query(async ({ ctx }) => {
       const rows = await listBacktestRuns(ctx.user.openId);
       return rows.map((r) => ({
         ...r,
         createdAt: r.createdAt.getTime()
       }));
     }),
-    deleteRun: protectedProcedure.input(z3.object({ clientId: clientIdSchema.optional(), id: z3.number().int() })).mutation(async ({ ctx, input }) => {
+    deleteRun: protectedProcedure.input(
+      z2.object({ clientId: clientIdSchema.optional(), id: z2.number().int() })
+    ).mutation(async ({ ctx, input }) => {
       await deleteBacktestRun(ctx.user.openId, input.id);
       return { ok: true };
     })
@@ -2851,39 +2634,107 @@ async function createContext(opts) {
 }
 
 // server/_core/automation.ts
-import { timingSafeEqual } from "node:crypto";
+import { createHmac as createHmac2, timingSafeEqual } from "node:crypto";
+var MAX_CLOCK_SKEW_MS = 5 * 6e4;
+var MIN_REQUEST_INTERVAL_MS = 3e4;
+var inFlight = false;
+var lastAcceptedAt = 0;
+var seenSignatures = /* @__PURE__ */ new Map();
 function safeEqual(left, right) {
   const a = Buffer.from(left, "utf8");
   const b = Buffer.from(right, "utf8");
   return a.length === b.length && timingSafeEqual(a, b);
 }
+function signatureFor(secret, timestamp2, body) {
+  return createHmac2("sha256", secret).update(`${timestamp2}.${body}`, "utf8").digest("hex");
+}
+function pruneReplayCache(now) {
+  for (const [signature, expiresAt] of seenSignatures) {
+    if (expiresAt <= now) seenSignatures.delete(signature);
+  }
+}
 function registerAutomationRoutes(app) {
   app.post("/api/automation/direct-tick", async (req, res) => {
     const secret = ENV.automationSecret;
     if (!secret) {
-      res.status(503).json({ ok: false, error: "AUTOMATION_SECRET is not configured" });
+      res.status(503).json({ ok: false, error: "automation unavailable" });
       return;
     }
-    const provided = req.header("x-automation-secret") ?? "";
-    if (!safeEqual(provided, secret)) {
+    const now = Date.now();
+    pruneReplayCache(now);
+    const timestamp2 = req.header("x-automation-timestamp") ?? "";
+    const providedSignature = req.header("x-automation-signature") ?? "";
+    const timestampMs = Number(timestamp2) * 1e3;
+    const body = JSON.stringify(req.body ?? {});
+    const expectedSignature = signatureFor(secret, timestamp2, body);
+    if (!/^\d{10,13}$/.test(timestamp2) || !Number.isFinite(timestampMs) || Math.abs(now - timestampMs) > MAX_CLOCK_SKEW_MS || !safeEqual(providedSignature, expectedSignature) || seenSignatures.has(providedSignature)) {
       res.status(401).json({ ok: false, error: "unauthorized" });
       return;
     }
+    if (now - lastAcceptedAt < MIN_REQUEST_INTERVAL_MS || inFlight) {
+      res.status(429).json({ ok: false, error: "tick sedang dibatasi" });
+      return;
+    }
+    seenSignatures.set(providedSignature, now + MAX_CLOCK_SKEW_MS);
+    lastAcceptedAt = now;
+    inFlight = true;
     try {
       const result = await tickAutoTrade();
       res.json({ ok: true, at: (/* @__PURE__ */ new Date()).toISOString(), ...result });
-    } catch (error) {
-      res.status(500).json({
-        ok: false,
-        error: error instanceof Error ? error.message : "tick failed"
-      });
+    } catch {
+      res.status(500).json({ ok: false, error: "tick gagal" });
+    } finally {
+      inFlight = false;
     }
   });
+}
+
+// server/_core/security.ts
+function sameOrigin(req) {
+  const origin = req.get("origin");
+  if (!origin) return true;
+  if (origin === "null") return false;
+  try {
+    const parsed = new URL(origin);
+    const forwardedProto = req.get("x-forwarded-proto")?.split(",")[0]?.trim();
+    const protocol = forwardedProto || req.protocol;
+    return parsed.host === req.get("host") && parsed.protocol === `${protocol}:`;
+  } catch {
+    return false;
+  }
+}
+function protectMutationOrigin(req, res, next) {
+  if (req.method === "POST" && req.path.startsWith("/api/trpc") && !sameOrigin(req)) {
+    res.status(403).json({ error: "cross-origin mutation ditolak" });
+    return;
+  }
+  next();
+}
+function installSecurityMiddleware(app) {
+  app.disable("x-powered-by");
+  app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader(
+      "Permissions-Policy",
+      "camera=(), microphone=(self), geolocation=(), payment=()"
+    );
+    res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    if (process.env.NODE_ENV === "production") {
+      res.setHeader(
+        "Strict-Transport-Security",
+        "max-age=31536000; includeSubDomains"
+      );
+    }
+    next();
+  });
+  app.use(protectMutationOrigin);
 }
 
 // server/_core/apiApp.ts
 async function createApiApp() {
   const app = express();
+  installSecurityMiddleware(app);
   app.use(express.json({ limit: "2mb" }));
   app.use(express.urlencoded({ limit: "128kb", extended: true }));
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));

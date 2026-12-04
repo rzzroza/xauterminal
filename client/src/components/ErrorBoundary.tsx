@@ -24,17 +24,25 @@ class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <div role="alert" className="flex min-h-screen items-center justify-center bg-background p-8">
+        <div
+          role="alert"
+          className="flex min-h-screen items-center justify-center bg-background p-8"
+        >
           <div className="flex flex-col items-center w-full max-w-2xl p-8">
             <AlertTriangle
               size={48}
               className="text-destructive mb-6 flex-shrink-0"
             />
 
-            <h2 className="mb-4 text-xl">Aplikasi mengalami kendala sementara.</h2>
+            <h2 className="mb-4 text-xl">
+              Aplikasi mengalami kendala sementara.
+            </h2>
 
             <div className="p-4 w-full rounded bg-muted overflow-auto mb-6">
-              <p className="text-sm text-muted-foreground">Muat ulang halaman untuk mencoba memulihkan koneksi dan state aplikasi.</p>
+              <p className="text-sm text-muted-foreground">
+                Muat ulang halaman untuk mencoba memulihkan koneksi dan state
+                aplikasi.
+              </p>
             </div>
 
             <button
@@ -46,7 +54,7 @@ class ErrorBoundary extends Component<Props, State> {
               )}
             >
               <RotateCcw size={16} />
-                Muat ulang
+              Muat ulang
             </button>
           </div>
         </div>

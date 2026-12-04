@@ -1,8 +1,7 @@
 import { createHmac } from "node:crypto";
 import { z } from "zod";
 
-export const DIRECT_ENVIRONMENTS = ["demo", "live"] as const;
-export type DirectEnvironment = (typeof DIRECT_ENVIRONMENTS)[number];
+export type DirectEnvironment = "live";
 
 const BASE_URL = "https://api.mexc.com";
 const RECV_WINDOW = "10000";
@@ -193,9 +192,7 @@ function scaleValue(scale: number) {
   return 10 ** -scale;
 }
 
-export async function getDirectInstruments(
-  environment: DirectEnvironment
-): Promise<DirectInstrument[]> {
+export async function getDirectInstruments(): Promise<DirectInstrument[]> {
   const details = await send("GET", "/api/v1/contract/detail");
   const list = z.array(z.unknown()).safeParse(details);
   if (!list.success)
@@ -256,7 +253,6 @@ export type DirectCandle = {
 };
 
 export async function getDirectCandles(
-  environment: DirectEnvironment,
   symbol: string,
   timeframe: "1m" | "5m" | "15m" | "1h",
   limit = 240

@@ -82,8 +82,26 @@ export default function CandleChart({
     return () => ro.disconnect();
   }, []);
 
-  const fastSeries = useMemo(() => (showEma ? ema(candles.map(c => c.c), emaFast) : []), [candles, showEma, emaFast]);
-  const slowSeries = useMemo(() => (showEma ? ema(candles.map(c => c.c), emaSlow) : []), [candles, showEma, emaSlow]);
+  const fastSeries = useMemo(
+    () =>
+      showEma
+        ? ema(
+            candles.map(c => c.c),
+            emaFast
+          )
+        : [],
+    [candles, showEma, emaFast]
+  );
+  const slowSeries = useMemo(
+    () =>
+      showEma
+        ? ema(
+            candles.map(c => c.c),
+            emaSlow
+          )
+        : [],
+    [candles, showEma, emaSlow]
+  );
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -177,7 +195,8 @@ export default function CandleChart({
       for (let i = 0; i < n; i++) {
         const c = candles[i];
         const h = (c.v / maxVol) * volMaxH;
-        ctx.fillStyle = c.c >= c.o ? "rgba(47,191,113,0.32)" : "rgba(255,75,62,0.32)";
+        ctx.fillStyle =
+          c.c >= c.o ? "rgba(47,191,113,0.32)" : "rgba(255,75,62,0.32)";
         ctx.fillRect(x(i) - bodyW / 2, volTop + volMaxH - h, bodyW, h);
       }
       ctx.fillStyle = C.text;
@@ -202,7 +221,12 @@ export default function CandleChart({
       const yc = y(c.c);
       const top = Math.min(yo, yc);
       const bh = Math.max(1, Math.abs(yc - yo));
-      ctx.fillRect(Math.round(x(i) - bodyW / 2), Math.round(top), Math.max(1, Math.round(bodyW)), Math.round(bh));
+      ctx.fillRect(
+        Math.round(x(i) - bodyW / 2),
+        Math.round(top),
+        Math.max(1, Math.round(bodyW)),
+        Math.round(bh)
+      );
     }
 
     // EMA overlays
@@ -232,7 +256,8 @@ export default function CandleChart({
     // SL / TP bands for the live position
     if (position) {
       const lines: { p: number; color: string; label: string }[] = [];
-      if (position.sl) lines.push({ p: position.sl, color: C.down, label: "SL" });
+      if (position.sl)
+        lines.push({ p: position.sl, color: C.down, label: "SL" });
       if (position.tp) lines.push({ p: position.tp, color: C.up, label: "TP" });
       lines.push({ p: position.entry, color: C.amber, label: "ENTRY" });
       ctx.setLineDash([4, 4]);
@@ -259,7 +284,12 @@ export default function CandleChart({
       if (m.index < 0 || m.index >= n) continue;
       const cx = x(m.index);
       const cy = y(m.price);
-      ctx.fillStyle = m.kind === "entry" ? (m.side === "buy" ? C.up : C.down) : "rgba(232,230,227,0.75)";
+      ctx.fillStyle =
+        m.kind === "entry"
+          ? m.side === "buy"
+            ? C.up
+            : C.down
+          : "rgba(232,230,227,0.75)";
       ctx.beginPath();
       if (m.kind === "entry") {
         if (m.side === "buy") {
@@ -338,7 +368,10 @@ export default function CandleChart({
     emptyLabel,
   ]);
 
-  const hovered = hover !== null && hover >= 0 && hover < candles.length ? candles[hover] : candles[candles.length - 1];
+  const hovered =
+    hover !== null && hover >= 0 && hover < candles.length
+      ? candles[hover]
+      : candles[candles.length - 1];
 
   const onMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -366,14 +399,24 @@ export default function CandleChart({
       {hovered && candles.length > 0 && (
         <div className="pointer-events-none absolute left-2 top-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-sm bg-black/55 px-2 py-1 backdrop-blur-sm">
           <span className="label">O</span>
-          <span className="num text-[11px] text-[var(--foreground)]">{fmtPrice(hovered.o)}</span>
+          <span className="num text-[11px] text-[var(--foreground)]">
+            {fmtPrice(hovered.o)}
+          </span>
           <span className="label">H</span>
-          <span className="num text-[11px] text-[var(--up)]">{fmtPrice(hovered.h)}</span>
+          <span className="num text-[11px] text-[var(--up)]">
+            {fmtPrice(hovered.h)}
+          </span>
           <span className="label">L</span>
-          <span className="num text-[11px] text-[var(--down)]">{fmtPrice(hovered.l)}</span>
+          <span className="num text-[11px] text-[var(--down)]">
+            {fmtPrice(hovered.l)}
+          </span>
           <span className="label">C</span>
-          <span className="num text-[11px] text-[var(--foreground)]">{fmtPrice(hovered.c)}</span>
-          <span className="num text-[10px] text-[var(--muted-foreground)]">{fmtTime(hovered.t, true)}</span>
+          <span className="num text-[11px] text-[var(--foreground)]">
+            {fmtPrice(hovered.c)}
+          </span>
+          <span className="num text-[10px] text-[var(--muted-foreground)]">
+            {fmtTime(hovered.t, true)}
+          </span>
         </div>
       )}
     </div>

@@ -2,17 +2,9 @@ import { COOKIE_NAME } from "@shared/const";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { getSessionCookieOptions } from "./_core/cookies";
-import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
-import {
-  deleteBacktestRun,
-  getTerminalState,
-  listBacktestRuns,
-  saveBacktestRun,
-  saveTerminalState,
-} from "./db";
+import { deleteBacktestRun, listBacktestRuns, saveBacktestRun } from "./db";
 import { getCandles, getQuote, isTimeframe } from "./market";
-import { transcribeAudio } from "./_core/voiceTranscription";
 import { MEXCError } from "./direct/mexc";
 import {
   connectExchange,
@@ -70,7 +62,6 @@ const jsonText = (max: number) =>
       }
     }, "payload JSON tidak valid");
 
-const directEnvironmentSchema = z.enum(["demo", "live"]);
 const directSymbolSchema = z.enum(["XAUT_USDT", "PAXG_USDT", "BTC_USDT"]);
 
 function mapDirectError(error: unknown): never {
@@ -87,7 +78,6 @@ function mapDirectError(error: unknown): never {
 }
 
 export const appRouter = router({
-  system: systemRouter,
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
     logout: publicProcedure.mutation(({ ctx }) => {
@@ -97,28 +87,6 @@ export const appRouter = router({
         success: true,
       } as const;
     }),
-  }),
-
-  voice: router({
-    transcribe: protectedProcedure
-      .input(
-        z.object({
-          audioUrl: z.string().url().max(2_048),
-          language: z.string().trim().min(2).max(16).optional(),
-          prompt: z.string().trim().max(2_000).optional(),
-        })
-      )
-      .mutation(async ({ input }) => {
-        const result = await transcribeAudio(input);
-        if ("error" in result) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: result.error,
-            cause: result,
-          });
-        }
-        return result;
-      }),
   }),
 
   market: router({
@@ -144,28 +112,23 @@ export const appRouter = router({
   }),
 
   direct: router({
-    overview: protectedProcedure
-      .input(z.object({ environment: directEnvironmentSchema }))
-      .query(async ({ ctx, input }) => {
-        try {
-          return await getDirectOverview(ctx.user.openId, input.environment);
-        } catch (error) {
-          mapDirectError(error);
-        }
-      }),
-    market: protectedProcedure
-      .input(z.object({ environment: directEnvironmentSchema }))
-      .query(async ({ input }) => {
-        try {
-          return await getDirectMarket(input.environment);
-        } catch (error) {
-          mapDirectError(error);
-        }
-      }),
+    overview: protectedProcedure.query(async ({ ctx }) => {
+      try {
+        return await getDirectOverview(ctx.user.openId);
+      } catch (error) {
+        mapDirectError(error);
+      }
+    }),
+    market: protectedProcedure.query(async () => {
+      try {
+        return await getDirectMarket();
+      } catch (error) {
+        mapDirectError(error);
+      }
+    }),
     connect: protectedProcedure
       .input(
         z.object({
-          environment: directEnvironmentSchema,
           label: z.string().trim().min(1).max(96),
           apiKey: z.string().trim().min(8).max(200),
           apiSecret: z.string().trim().min(8).max(400),
@@ -178,15 +141,13 @@ export const appRouter = router({
           mapDirectError(error);
         }
       }),
-    disconnect: protectedProcedure
-      .input(z.object({ environment: directEnvironmentSchema }))
-      .mutation(async ({ ctx, input }) => {
-        try {
-          return await disconnectExchange(ctx.user.openId, input.environment);
-        } catch (error) {
-          mapDirectError(error);
-        }
-      }),
+    disconnect: protectedProcedure.mutation(async ({ ctx }) => {
+      try {
+        return await disconnectExchange(ctx.user.openId);
+      } catch (error) {
+        mapDirectError(error);
+      }
+    }),
     logs: protectedProcedure.query(async ({ ctx }) => {
       try {
         return await getOrderLogs(ctx.user.openId);
@@ -204,7 +165,6 @@ export const appRouter = router({
     startAuto: protectedProcedure
       .input(
         z.object({
-          environment: directEnvironmentSchema,
           symbol: directSymbolSchema,
           timeframe: timeframeSchema,
           strategy: autoTradeStrategySchema,
@@ -230,34 +190,6 @@ export const appRouter = router({
         } catch (error) {
           mapDirectError(error);
         }
-      }),
-  }),
-
-  terminal: router({
-    load: protectedProcedure
-      .input(z.object({ clientId: clientIdSchema }).optional())
-      .query(async ({ ctx }) => {
-        const row = await getTerminalState(ctx.user.openId);
-        if (!row) return null;
-        try {
-          return {
-            state: JSON.parse(row.state) as unknown,
-            updatedAt: row.updatedAt.getTime(),
-          };
-        } catch {
-          return null;
-        }
-      }),
-    save: protectedProcedure
-      .input(
-        z.object({
-          clientId: clientIdSchema.optional(),
-          state: jsonText(400_000),
-        })
-      )
-      .mutation(async ({ ctx, input }) => {
-        const ok = await saveTerminalState(ctx.user.openId, input.state);
-        return { ok };
       }),
   }),
 

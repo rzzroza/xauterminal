@@ -34,7 +34,11 @@ export function useQuote() {
   const prevPrice = useRef<number | null>(null);
 
   const quote = (query.data as Quote | null | undefined) ?? null;
-  const isStale = !last || query.isError || last.source !== "live" || Date.now() - last.updatedAt > 15_000;
+  const isStale =
+    !last ||
+    query.isError ||
+    last.source !== "live" ||
+    Date.now() - last.updatedAt > 15_000;
 
   useEffect(() => {
     if (!quote) return;
@@ -61,7 +65,12 @@ export function useQuote() {
 export function useCandles(interval: Timeframe, limit: number) {
   const query = trpc.market.candles.useQuery(
     { interval, limit },
-    { refetchInterval: 15_000, refetchOnWindowFocus: false, retry: 1, staleTime: 5_000 }
+    {
+      refetchInterval: 15_000,
+      refetchOnWindowFocus: false,
+      retry: 1,
+      staleTime: 5_000,
+    }
   );
   const [candles, setCandles] = useState<Candle[]>([]);
 
@@ -85,13 +94,30 @@ export function useCandles(interval: Timeframe, limit: number) {
 }
 
 /** Blend the live tick into the forming candle so the chart breathes between polls. */
-export function withLivePrice(candles: Candle[], price: number | null | undefined, intervalMs: number): Candle[] {
-  if (!candles.length || price === null || price === undefined || !Number.isFinite(price)) return candles;
+export function withLivePrice(
+  candles: Candle[],
+  price: number | null | undefined,
+  intervalMs: number
+): Candle[] {
+  if (
+    !candles.length ||
+    price === null ||
+    price === undefined ||
+    !Number.isFinite(price)
+  )
+    return candles;
   const last = candles[candles.length - 1];
   const bucket = Math.floor(Date.now() / intervalMs) * intervalMs;
   const out = candles.slice();
   if (bucket > last.t) {
-    out.push({ t: bucket, o: last.c, h: Math.max(last.c, price), l: Math.min(last.c, price), c: price, v: 0 });
+    out.push({
+      t: bucket,
+      o: last.c,
+      h: Math.max(last.c, price),
+      l: Math.min(last.c, price),
+      c: price,
+      v: 0,
+    });
     return out.slice(-400);
   }
   out[out.length - 1] = {
@@ -116,7 +142,9 @@ export function useClientId() {
     try {
       const existing = localStorage.getItem(key);
       if (existing && /^cli_[a-z0-9]{8,48}$/.test(existing)) return existing;
-      const random = globalThis.crypto?.randomUUID?.().replaceAll("-", "") ?? `${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+      const random =
+        globalThis.crypto?.randomUUID?.().replaceAll("-", "") ??
+        `${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
       const id = `cli_${random.slice(0, 48)}`;
       localStorage.setItem(key, id);
       return id;
