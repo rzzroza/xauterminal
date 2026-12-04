@@ -1,25 +1,52 @@
-import { Button } from "@/components/ui/button";
-import { Loader2 } from "lucide-react";
-import { Streamdown } from 'streamdown';
+import { Activity, ArrowUpRight, BarChart3, Database, Radio, ShieldCheck, Wifi, WifiOff } from "lucide-react";
+import { Link } from "wouter";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { useQuote } from "@/hooks/useMarket";
+import { Panel, StatCell, StatusPill } from "@/components/ui-kit";
+import { fmtPct, fmtPrice } from "@/lib/format";
+import TerminalShell from "@/components/TerminalShell";
 
-/**
- * All content in this page are only for example, replace with your own feature implementation
- * When building pages, remember your instructions in Frontend Workflow, Frontend Best Practices, Design Guide and Common Pitfalls
- */
+const modules = [
+  { href: "/live", code: "01", title: "Live Trading", text: "MT5 bridge, account, posisi, dan guard Demo/Live.", icon: Radio },
+  { href: "/backtest", code: "02", title: "Realtime Backtest", text: "Uji Liquidity Sweep + MSS secara deterministik.", icon: BarChart3 },
+  { href: "/direct", code: "03", title: "Direct API", text: "Koneksi provider exchange dan eksekusi dengan risk gate.", icon: Activity },
+];
+
+function ServiceRow({ icon: Icon, label, detail, state }: { icon: typeof Radio; label: string; detail: string; state: "ready" | "guarded" | "degraded" }) {
+  const tone = state === "ready" ? "live" : state === "guarded" ? "warn" : "dead";
+  const text = state === "ready" ? "READY" : state === "guarded" ? "GUARDED" : "CHECK";
+  return (
+    <div className="flex items-center justify-between gap-3 border-b border-[var(--hair)] py-3 last:border-0">
+      <div className="flex min-w-0 items-center gap-3">
+        <Icon aria-hidden="true" size={15} className="shrink-0 text-[var(--muted-foreground)]" />
+        <div className="min-w-0"><div className="label text-[var(--foreground)]">{label}</div><div className="num truncate text-[10px] text-[var(--muted-foreground)]">{detail}</div></div>
+      </div>
+      <StatusPill tone={tone}>{text}</StatusPill>
+    </div>
+  );
+}
+
 export default function Home() {
-  // If theme is switchable in App.tsx, we can implement theme toggling like this:
-  // const { theme, toggleTheme } = useTheme();
+  const { quote, isLoading, isStale, isError } = useQuote();
+  const { isAuthenticated, loading: authLoading } = useAuth();
+  const online = typeof navigator === "undefined" ? true : navigator.onLine;
+  const marketTone = quote && quote.change >= 0 ? "up" : "down";
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <main>
-        {/* Example: lucide-react for icons */}
-        <Loader2 className="animate-spin" />
-        Example Page
-        {/* Example: Streamdown for markdown rendering */}
-        <Streamdown>Any **markdown** content</Streamdown>
-        <Button variant="default">Example Button</Button>
+    <TerminalShell>
+      <main className="page-shell" aria-labelledby="dashboard-title">
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+        <div><div className="label mb-2 text-[var(--amber)]">OPERATIONS / OVERVIEW</div><h1 id="dashboard-title" className="display text-[clamp(26px,6vw,42px)] leading-none text-[var(--foreground)]">Trading workspace</h1><p className="mt-2 max-w-xl text-sm text-[var(--muted-foreground)]">Satu panel untuk memantau feed, kesiapan koneksi, dan masuk ke modul trading dari HP.</p></div>
+        <StatusPill tone={online ? "live" : "dead"}>{online ? <Wifi aria-hidden="true" size={12} /> : <WifiOff aria-hidden="true" size={12} />}{online ? "ONLINE" : "OFFLINE"}</StatusPill>
+      </div>
+      <Panel title="XAU/USD · MARKET PULSE" meta={isStale ? "feed stale" : "spot feed"} bracket className="mb-4">
+        {isError ? <div role="alert" className="p-4 text-sm text-[var(--down)]">Feed market belum tersedia. Coba buka ulang halaman atau periksa koneksi.</div> : <div className="grid grid-cols-2 divide-x divide-y divide-[var(--hair)] sm:grid-cols-4 sm:divide-y-0"><StatCell label="SPOT" value={isLoading ? "…" : fmtPrice(quote?.spot)} tone={marketTone} hint={quote ? fmtPct(quote.changePct) : "menunggu feed"} /><StatCell label="BID" value={fmtPrice(quote?.bid)} hint="live quote" /><StatCell label="ASK" value={fmtPrice(quote?.ask)} hint={quote ? `spread ${quote.spread.toFixed(2)}` : "—"} /><StatCell label="24H RANGE" value={quote ? `${fmtPrice(quote.low)} — ${fmtPrice(quote.high)}` : "—"} hint="spot reference" /></div>}
+      </Panel>
+      <div className="grid gap-4 lg:grid-cols-[1.35fr_0.65fr]">
+        <Panel title="WORKSPACES" meta="mobile ready"><div className="grid gap-px bg-[var(--hair)] sm:grid-cols-3">{modules.map(({ href, code, title, text, icon: Icon }) => <Link key={href} href={href} className="group min-h-40 bg-[var(--panel)] p-4 transition-colors hover:bg-[var(--amber-soft)] focus-visible:bg-[var(--amber-soft)]"><div className="mb-7 flex items-center justify-between text-[var(--muted-foreground)]"><span className="num text-[10px]">{code}</span><Icon aria-hidden="true" size={17} /></div><div className="flex items-end justify-between gap-2"><div><h2 className="label text-[var(--foreground)]">{title}</h2><p className="mt-1 text-xs leading-relaxed text-[var(--muted-foreground)]">{text}</p></div><ArrowUpRight aria-hidden="true" size={16} className="shrink-0 text-[var(--amber)] transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" /></div></Link>)}</div></Panel>
+        <Panel title="SYSTEM STATUS" meta="safe defaults"><div className="px-3"><ServiceRow icon={Database} label="Market feed" detail="Binance PAXG + spot reference" state={quote ? "ready" : "degraded"} /><ServiceRow icon={ShieldCheck} label="Risk gate" detail="Live auto-trade tetap guarded" state="guarded" /><ServiceRow icon={Radio} label="Session" detail={authLoading ? "checking auth…" : isAuthenticated ? "authenticated" : "guest mode"} state={authLoading ? "degraded" : "ready"} /></div><div className="border-t border-[var(--hair)] px-3 py-3 text-[11px] leading-relaxed text-[var(--muted-foreground)]">Tidak ada credential atau data akun yang ditampilkan di dashboard publik. Hubungkan provider hanya dari modul trading dan gunakan Demo terlebih dahulu.</div></Panel>
+      </div>
       </main>
-    </div>
+    </TerminalShell>
   );
 }

@@ -6,7 +6,7 @@ import { StatusPill } from "./ui-kit";
 
 function Wordmark() {
   return (
-    <Link href="/live" className="group flex items-center gap-2">
+    <Link href="/" className="group flex items-center gap-2">
       <span className="relative flex h-6 w-6 items-center justify-center bg-[var(--amber)]">
         <span className="num text-[12px] font-semibold text-[#0a0a0a]">X</span>
       </span>
@@ -18,6 +18,7 @@ function Wordmark() {
 }
 
 const NAV = [
+  { href: "/", label: "Overview", code: "00" },
   { href: "/live", label: "Live Trading", code: "01" },
   { href: "/backtest", label: "Realtime Backtest", code: "02" },
   { href: "/direct", label: "Direct API", code: "03" },
@@ -27,7 +28,7 @@ function NavTabs({ location }: { location: string }) {
   return (
     <nav aria-label="Halaman terminal" className="flex items-stretch border border-[var(--hair)]">
       {NAV.map(item => {
-        const active = location.startsWith(item.href);
+        const active = item.href === "/" ? location === "/" : location.startsWith(item.href);
         return (
           <Link
             key={item.href}
@@ -175,7 +176,7 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
         className="fixed inset-x-0 bottom-0 z-30 flex border-t border-[var(--hair)] bg-[rgba(8,9,10,0.96)] backdrop-blur lg:hidden"
       >
         {NAV.map(item => {
-          const active = location.startsWith(item.href);
+          const active = item.href === "/" ? location === "/" : location.startsWith(item.href);
           return (
             <Link
               key={item.href}
