@@ -15,7 +15,7 @@
   - Ringkasan akun: balance, equity, floating, margin, free margin, margin level; riwayat trade; validasi margin kurang, lot di luar 0,01–10, SL/TP salah sisi.
 
 - [x] **Halaman Realtime Backtest — konfigurasi & mesin**
-  - Pilihan strategi (Order Flow, Liquidity Imbalance/FVG, SNR break-retest, EMA Cross), parameter (risiko, R:R, lookback, filter volume, ATR stop, EMA), timeframe, jumlah bar (800/1.500/2.500), saldo awal, spread, komisi.
+  - Pilihan strategi (Order Flow, Liquidity Imbalance/FVG, SNR break-retest, EMA Cross, Price Action Breakout), parameter (risiko, R:R, lookback, filter volume, ATR stop, EMA), timeframe, jumlah bar (800/1.500/2.500), saldo awal, spread, komisi.
   - Mesin bar-per-bar: play/pause, maju satu bar, reset, pengatur kecepatan 4×–200×, indikator progres (bar x dari y); shortcut spasi/panah kanan/R.
   - Penanda entry/exit di chart (termasuk posisi yang masih terbuka), garis SL/TP/entry saat posisi aktif, jendela 240 bar agar candle tetap terbaca.
 

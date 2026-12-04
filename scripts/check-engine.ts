@@ -51,6 +51,12 @@ for (const interval of ["1m", "5m", "15m", "1h"] as Timeframe[]) {
     const sum = res.trades.reduce((a, t) => a + t.pnl, 0);
     check(Math.abs(sum - (res.metrics.finalEquity - 10000)) < 1.5, `${s.id} balance does not reconcile (${sum})`);
     check(res.bars.length === candles.length, `${s.id} bar count mismatch`);
+    if (s.id === "breakout") {
+      check(
+        res.trades.every(t => (t.side === "buy" ? t.sl < t.entry && t.tp > t.entry : t.sl > t.entry && t.tp < t.entry)),
+        `${s.id} generated a trade with invalid directional levels`
+      );
+    }
   }
 }
 

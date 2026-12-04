@@ -9,7 +9,7 @@ export type Candle = { t: number; o: number; h: number; l: number; c: number; v:
 export type Timeframe = "1m" | "5m" | "15m" | "1h";
 export type Side = "buy" | "sell";
 
-export type StrategyId = "orderflow" | "imbalance" | "snr" | "emacross";
+export type StrategyId = "orderflow" | "imbalance" | "snr" | "emacross" | "breakout";
 
 export type StrategyParams = {
   riskPct: number;
@@ -137,6 +137,13 @@ export const STRATEGIES: { id: StrategyId; name: string; tagline: string; blurb:
     name: "EMA Cross",
     tagline: "Trend following",
     blurb: "Cross EMA cepat dan lambat sebagai pemicu, stop berbasis ATR, target kelipatan risk.",
+  },
+  {
+    id: "breakout",
+    name: "Price Action Breakout",
+    tagline: "Donchian + candle strength",
+    blurb:
+      "Memasuki breakout high/low lookback hanya saat body candle dominan, close berada di ujung range, dan volume mendukung.",
   },
 ];
 
@@ -280,6 +287,57 @@ function buildSignals(candles: Candle[], cfg: BacktestConfig): Signal[] {
         signals[i] = { side: "buy", stop: c.c - risk, target: c.c + risk * p.rr, reason: `Breakout ${look}b + volume ${(c.v / volAvg[i]).toFixed(1)}x`, ref: c.c };
       } else if (c.c < lowest[i] && volumeOk && closePos < 0.4) {
         signals[i] = { side: "sell", stop: c.c + risk, target: c.c - risk * p.rr, reason: `Breakdown ${look}b + volume ${(c.v / volAvg[i]).toFixed(1)}x`, ref: c.c };
+      }
+    }
+    return signals;
+  }
+
+  if (cfg.strategy === "breakout") {
+    const look = Math.max(5, Math.round(p.lookback));
+    const volAvg = sma(candles.map(c => c.v), look);
+    for (let i = look; i < n; i++) {
+      const c = candles[i];
+      const range = c.h - c.l;
+      const body = Math.abs(c.c - c.o);
+      if (range <= 0 || !Number.isFinite(volAvg[i]) || !Number.isFinite(atrSeries[i])) continue;
+
+      let priorHigh = -Infinity;
+      let priorLow = Infinity;
+      for (let j = i - look; j < i; j++) {
+        priorHigh = Math.max(priorHigh, candles[j].h);
+        priorLow = Math.min(priorLow, candles[j].l);
+      }
+
+      const bodyRatio = body / range;
+      const closePos = (c.c - c.l) / range;
+      const volumeOk = c.v >= volAvg[i] * p.volMult;
+      const candleStrength = bodyRatio >= 0.55;
+      if (!volumeOk || !candleStrength) continue;
+
+      if (c.c > priorHigh && c.o <= priorHigh && closePos >= 0.7) {
+        const stop = priorHigh - atrSeries[i] * Math.max(0.35, p.atrMult * 0.35);
+        const risk = c.c - stop;
+        if (risk > 0) {
+          signals[i] = {
+            side: "buy",
+            stop,
+            target: c.c + risk * p.rr,
+            reason: `Bullish breakout ${look}b · body ${(bodyRatio * 100).toFixed(0)}%`,
+            ref: c.c,
+          };
+        }
+      } else if (c.c < priorLow && c.o >= priorLow && closePos <= 0.3) {
+        const stop = priorLow + atrSeries[i] * Math.max(0.35, p.atrMult * 0.35);
+        const risk = stop - c.c;
+        if (risk > 0) {
+          signals[i] = {
+            side: "sell",
+            stop,
+            target: c.c - risk * p.rr,
+            reason: `Bearish breakout ${look}b · body ${(bodyRatio * 100).toFixed(0)}%`,
+            ref: c.c,
+          };
+        }
       }
     }
     return signals;
