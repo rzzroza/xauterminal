@@ -189,20 +189,23 @@ export default function LiveTrading() {
             {account && <div className="border-t border-[var(--hair)] px-3 py-2 label">Leverage 1:{account.leverage} · {account.tradeAllowed ? "trade enabled" : "trade disabled"}</div>}
           </Panel>
 
-          <Panel title="Auto-trade dari Backtest" meta={autoConfig ? `${autoConfig.strategy} · ${autoConfig.interval}` : "belum ada konfigurasi"}>
+          <Panel title="Auto-trade strategi" meta={autoConfig ? `${autoConfig.strategy} · ${autoConfig.interval}` : "strategi default"}>
             <div className="space-y-2 p-3">
-              <p className="label leading-relaxed">Demo-only fail-closed. Strategi dan parameter diambil dari tombol “Gunakan di Live” pada Backtest; candle dan quote tetap berasal dari bridge MT5.</p>
+              <p className="label leading-relaxed">Arah BUY/SELL ditentukan oleh sinyal strategi, bukan dipilih manual. Demo-only fail-closed; strategi dan parameter dapat diambil dari tombol “Gunakan di Live” pada Backtest.</p>
               {activeAuto && <div className="border-l-2 border-[var(--amber)] bg-[var(--amber-soft)] px-2 py-1.5 text-[11px]">{activeAuto.state.toUpperCase()} · {activeAuto.lastReason ?? "menunggu poll"}</div>}
               <div className="grid grid-cols-2 gap-2">
-                <button type="button" className="btn-amber py-2 disabled:opacity-40" disabled={!me.data || !activeSymbol || startAuto.isPending || (activeAuto?.state === "running")} onClick={startConfiguredAutoTrade}>Mulai Demo</button>
+                <button type="button" className="btn-amber py-2 disabled:opacity-40" disabled={!me.data || mode !== "demo" || !activeSymbol || startAuto.isPending || (activeAuto?.state === "running")} onClick={startConfiguredAutoTrade}>Mulai Demo</button>
                 <button type="button" className="btn-ghost py-2 disabled:opacity-40" disabled={!activeAuto || stopAuto.isPending} onClick={() => activeAuto && stopAuto.mutate({ id: activeAuto.id })}>Stop / kill switch</button>
               </div>
               {mode === "live" && <p className="text-[10px] text-[var(--down)]">Auto-trade Live sengaja ditolak sampai flow arm Live selesai dan diverifikasi. Order Live manual tetap memakai nonce konfirmasi.</p>}
             </div>
           </Panel>
 
-          <Panel title="Akun & simbol" meta="broker discovery" bracket>
-            <div className="p-3">
+          <Panel title="Order manual (opsional)" meta="advanced operator" bracket>
+            <details>
+              <summary className="cursor-pointer list-none border-b border-[var(--hair)] px-3 py-2 text-[11px] text-[var(--muted-foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--amber)]">Buka kontrol Buy/Sell manual</summary>
+              <div className="p-3">
+              <p className="mb-3 label leading-relaxed">Gunakan ini hanya untuk intervensi manual. Untuk trading mengikuti strategi web, gunakan panel Auto-trade strategi di atas.</p>
               <div className="mb-3 grid grid-cols-2 gap-1.5"><button type="button" className={`btn-ghost ${mode === "demo" ? "!border-[var(--amber)] !text-[var(--amber)]" : ""}`} onClick={() => setMode("demo")}>Demo</button><button type="button" className={`btn-ghost ${mode === "live" ? "!border-[var(--down)] !text-[var(--down)]" : ""}`} onClick={() => setMode("live")}>Live</button></div>
               <label className="mb-3 block"><span className="label mb-1 block">Instrumen broker hasil discovery</span><select className="field w-full" value={activeSymbol} onChange={event => setSelectedSymbol(event.target.value)}><option value="">Pilih instrumen</option>{supportedSymbols.map(item => <option key={item.symbol} value={item.symbol}>{item.assetClass.toUpperCase()} · {item.symbol} · {item.description ?? ""}</option>)}</select></label>
               {bridgeError && <p role="alert" className="mb-3 border-l-2 border-[var(--down)] bg-[var(--down-soft)] px-2 py-1.5 text-[11px] text-[var(--down)]">{bridgeError}</p>}
@@ -211,7 +214,8 @@ export default function LiveTrading() {
               {formError && <p role="alert" className="mb-2 border-l-2 border-[var(--down)] bg-[var(--down-soft)] px-2 py-1.5 text-[11px] text-[var(--down)]">{formError}</p>}
               <button type="button" className="btn-amber w-full py-2.5 disabled:opacity-40" disabled={!me.data || !symbol || !symbol.tradeAllowed || placeOrder.isPending || confirmLive.isPending} onClick={execute}>{mode === "live" ? "Konfirmasi & kirim Live" : "Kirim order Demo"} · {executionLabel}</button>
               <p className="num mt-2 text-center text-[9px] leading-relaxed text-[var(--muted-foreground)]">{mode === "live" ? "Preview dikunci di server selama 90 detik dan nonce hanya dapat dipakai sekali." : "Order Demo tetap dikirim ke akun MT5 Demo; tidak ada fake fill."}</p>
-            </div>
+              </div>
+            </details>
           </Panel>
 
           <Panel title="Gateway audit"><div className="space-y-2 p-3"><div className="flex justify-between"><span className="label">Server</span><span className="num text-[11px]">{statusQuery.data?.server ?? "—"}</span></div><div className="flex justify-between"><span className="label">Last tick</span><span className="num text-[11px]">{statusQuery.data?.lastTickAt ? fmtTime(statusQuery.data.lastTickAt) : "—"}</span></div><div className="flex justify-between"><span className="label">Symbol count</span><span className="num text-[11px]">{supportedSymbols.length}</span></div></div></Panel>

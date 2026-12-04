@@ -19,9 +19,9 @@ function Wordmark() {
 
 const NAV = [
   { href: "/", label: "Overview", code: "00" },
-  { href: "/live", label: "Live Trading", code: "01" },
-  { href: "/backtest", label: "Realtime Backtest", code: "02" },
-  { href: "/direct", label: "Direct API", code: "03" },
+  { href: "/live", label: "Live", code: "01" },
+  { href: "/backtest", label: "Backtest", code: "02" },
+  { href: "/direct", label: "Direct", code: "03" },
 ];
 
 function NavTabs({ location }: { location: string }) {
