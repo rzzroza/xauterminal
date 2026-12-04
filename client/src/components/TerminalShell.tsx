@@ -1,8 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { LogIn, LogOut } from "lucide-react";
-import { startLogin } from "@/const";
-import { useAuth } from "@/_core/hooks/useAuth";
 import { useQuote } from "@/hooks/useMarket";
 import {
   fmtClockUtc,
@@ -15,11 +12,11 @@ import { StatusPill } from "./ui-kit";
 
 function Wordmark() {
   return (
-    <Link href="/" className="group flex items-center gap-2">
-      <span className="relative flex h-6 w-6 items-center justify-center bg-[var(--amber)]">
-        <span className="num text-[12px] font-semibold text-[#0a0a0a]">X</span>
+    <Link href="/" className="group flex items-center gap-3">
+      <span className="relative flex h-11 w-11 items-center justify-center bg-[var(--amber)]">
+        <span className="num text-[18px] font-semibold text-[#0a0a0a]">X</span>
       </span>
-      <span className="num text-[13px] font-medium tracking-[0.18em] text-[var(--foreground)]">
+      <span className="num text-[17px] font-medium tracking-[0.18em] text-[var(--foreground)] sm:text-[19px]">
         XAU<span className="text-[var(--amber)]">//</span>TERM
       </span>
     </Link>
@@ -27,9 +24,9 @@ function Wordmark() {
 }
 
 const NAV = [
-  { href: "/", label: "Overview", code: "00" },
-  { href: "/direct", label: "Auto-trade", code: "01" },
-  { href: "/backtest", label: "Backtest", code: "02" },
+  { href: "/", label: "Overview" },
+  { href: "/direct", label: "Auto-trade" },
+  { href: "/backtest", label: "Backtest" },
 ];
 
 function NavTabs({ location }: { location: string }) {
@@ -52,7 +49,6 @@ function NavTabs({ location }: { location: string }) {
                 : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
             }`}
           >
-            <span className="num text-[10px] opacity-60">{item.code}</span>
             <span
               className="label"
               style={{ color: active ? "var(--amber)" : undefined }}
@@ -66,38 +62,6 @@ function NavTabs({ location }: { location: string }) {
         );
       })}
     </nav>
-  );
-}
-
-function AuthControl() {
-  const { user, isAuthenticated, loading, logout } = useAuth();
-  const label = isAuthenticated
-    ? (user?.name ?? user?.email ?? "Akun")
-    : "Masuk";
-
-  return (
-    <button
-      type="button"
-      className="btn-ghost inline-flex min-h-9 items-center gap-1.5 px-2.5 py-1 text-[10px] disabled:cursor-wait disabled:opacity-50"
-      disabled={loading}
-      onClick={() => {
-        if (isAuthenticated) {
-          void logout();
-        } else {
-          startLogin();
-        }
-      }}
-      aria-label={
-        isAuthenticated ? `Keluar dari ${label}` : "Masuk ke akun aplikasi"
-      }
-    >
-      {isAuthenticated ? (
-        <LogOut aria-hidden="true" size={12} />
-      ) : (
-        <LogIn aria-hidden="true" size={12} />
-      )}
-      <span className="max-w-20 truncate">{loading ? "…" : label}</span>
-    </button>
   );
 }
 
@@ -222,7 +186,6 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
                 {fmtClockUtc(now)}
               </div>
             </div>
-            <AuthControl />
             <div className="hidden lg:block">
               <NavTabs location={location} />
             </div>
@@ -284,7 +247,6 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
                   : "text-[var(--muted-foreground)]"
               }`}
             >
-              <span className="num text-[9px] opacity-60">{item.code}</span>
               <span
                 className="label"
                 style={{ color: active ? "var(--amber)" : undefined }}
