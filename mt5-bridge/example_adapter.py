@@ -68,6 +68,7 @@ def symbols():
             continue
         result.append({
             "symbol": item.name,
+            "assetClass": "xau" if ("XAU" in item.name.upper() or "GOLD" in (item.description or "").upper()) else "btc",
             "description": item.description or "",
             "digits": info.digits,
             "volumeMin": info.volume_min,

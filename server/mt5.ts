@@ -14,6 +14,7 @@ const bridgeStatusSchema = z.object({
 });
 const symbolSchema = z.object({
   symbol: z.string().min(1).max(64),
+  assetClass: z.enum(["xau", "btc"]),
   description: z.string().max(200).optional(),
   digits: z.number().int().min(0).max(10),
   volumeMin: z.number().finite().positive(),

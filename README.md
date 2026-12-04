@@ -23,7 +23,7 @@ Anda membutuhkan broker yang menyediakan MetaTrader 5 dan instrumen emas serta B
 - apakah Algo Trading/API trading diizinkan;
 - aturan hedging/netting dan batas posisi.
 
-Nama broker/server/simbol tidak boleh ditebak. XAU dan BTC pada broker yang berbeda bisa mempunyai suffix, prefix, contract size, spread, dan jam trading yang berbeda. XAU//TERM melakukan discovery dari terminal MT5 untuk menghindari hardcode nama simbol.
+Nama broker/server/simbol tidak boleh ditebak. Aplikasi memiliki dua kelas instrumen: `XAU` untuk emas dan `BTC` untuk Bitcoin. Nama simbol broker untuk kedua kelas tersebut bisa mempunyai suffix, prefix, contract size, spread, dan jam trading yang berbeda. Bridge mengembalikan `assetClass: "xau" | "btc"` bersama nama simbol exact, lalu XAU//TERM melakukan discovery tanpa menganggap nama simbolnya literal `XAU` atau `BTC`.
 
 ### 1.2 Mesin eksekusi MT5
 
@@ -161,7 +161,7 @@ Server XAU//TERM memanggil endpoint berikut:
 | Endpoint | Fungsi |
 | --- | --- |
 | `GET /v1/status?mode=demo` | koneksi, server, login, trade permission, waktu tick |
-| `GET /v1/symbols` | discovery XAU/BTC beserta metadata dan bid/ask |
+| `GET /v1/symbols` | discovery dua kelas instrumen XAU dan BTC beserta nama simbol exact, metadata, dan bid/ask |
 | `GET /v1/account?mode=demo` | balance, equity, margin, leverage |
 | `GET /v1/positions?mode=demo` | posisi broker saat ini |
 | `POST /v1/orders` | validasi dan kirim order melalui `order_check` lalu `order_send` |
@@ -243,7 +243,7 @@ Lakukan checklist berikut secara berurutan:
 2. Buka `/live` dan pastikan status menunjukkan bridge connected.
 3. Pilih mode `Demo`.
 4. Pastikan account number, server, balance, equity, dan leverage cocok dengan terminal Demo.
-5. Pastikan symbol discovery menampilkan simbol XAU dan BTC yang benar-benar ada di broker.
+5. Pastikan symbol discovery menampilkan satu simbol broker untuk kelas instrumen XAU dan satu simbol broker untuk kelas instrumen BTC, jika keduanya tersedia pada account tersebut.
 6. Pastikan broker bid/ask bukan `—`, symbol tradeable, dan volume min/step/max sesuai metadata broker.
 7. Kirim satu order Demo dengan volume minimum broker. Isi SL/TP yang valid sesuai jarak minimum broker.
 8. Verifikasi status order pada UI dan ticket/position pada terminal MT5.
@@ -284,9 +284,9 @@ Untuk order pertama Live, gunakan volume paling kecil yang diizinkan broker. Per
 
 Pastikan proses bridge hidup, terminal MT5 terbuka dan login, firewall mengizinkan koneksi dari server aplikasi, URL benar, dan certificate HTTPS valid. Coba endpoint status dari server bridge dengan token yang benar; jangan menaruh token pada chat atau screenshot.
 
-### Symbol XAU/BTC tidak muncul
+### Kelas instrumen XAU atau BTC tidak muncul
 
-Buka Market Watch → Show All, pastikan broker memang menyediakan instrumen tersebut pada account type Anda, dan periksa nama exact serta description. Filter discovery hanya mengembalikan simbol yang metadata/name-nya mengandung XAU, GOLD, atau BTC.
+Buka Market Watch → Show All, pastikan broker memang menyediakan instrumen tersebut pada account type Anda, dan periksa nama exact serta description. Bridge harus mengklasifikasikan setiap hasil sebagai `assetClass: "xau"` atau `assetClass: "btc"`; nama exact dapat berupa `XAUUSDm`, `GOLD`, `BTCUSDm`, atau nama broker lain.
 
 ### `trade disabled` atau `market closed`
 

@@ -39,7 +39,7 @@ export default function LiveTrading() {
   const symbolsQuery = trpc.trading.symbols.useQuery(undefined, { enabled: !!me.data, refetchInterval: 10_000, retry: false });
   const symbols = symbolsQuery.data ?? [];
   const supportedSymbols = useMemo(
-    () => symbols.filter(item => /xau|gold|btc/i.test(`${item.symbol} ${item.description ?? ""}`)),
+    () => symbols.filter(item => item.assetClass === "xau" || item.assetClass === "btc"),
     [symbols]
   );
   const symbol = supportedSymbols.find(item => item.symbol === selectedSymbol) ?? supportedSymbols[0];
@@ -102,7 +102,7 @@ export default function LiveTrading() {
       <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_352px]">
         <div className="flex min-w-0 flex-col gap-3">
           <Panel
-            title={`${activeSymbol || "Broker symbol"} · Reference chart`}
+            title={`${symbol ? symbol.assetClass.toUpperCase() : "Broker instrument"} · ${activeSymbol || "discovery pending"}`}
             meta={publicQuote.quote ? `${fmtPrice(publicQuote.quote.price)} · public feed` : "menunggu feed"}
             action={<Segmented options={TF} value={timeframe} onChange={setTimeframe} />}
             bodyClassName="p-0"
@@ -138,7 +138,7 @@ export default function LiveTrading() {
           <Panel title="Akun & simbol" meta="broker discovery" bracket>
             <div className="p-3">
               <div className="mb-3 grid grid-cols-2 gap-1.5"><button type="button" className={`btn-ghost ${mode === "demo" ? "!border-[var(--amber)] !text-[var(--amber)]" : ""}`} onClick={() => setMode("demo")}>Demo</button><button type="button" className={`btn-ghost ${mode === "live" ? "!border-[var(--down)] !text-[var(--down)]" : ""}`} onClick={() => setMode("live")}>Live</button></div>
-              <label className="mb-3 block"><span className="label mb-1 block">Symbol hasil MT5 discovery</span><select className="field w-full" value={activeSymbol} onChange={event => setSelectedSymbol(event.target.value)}><option value="">Pilih symbol</option>{supportedSymbols.map(item => <option key={item.symbol} value={item.symbol}>{item.symbol} · {item.description ?? ""}</option>)}</select></label>
+              <label className="mb-3 block"><span className="label mb-1 block">Instrumen broker hasil discovery</span><select className="field w-full" value={activeSymbol} onChange={event => setSelectedSymbol(event.target.value)}><option value="">Pilih instrumen</option>{supportedSymbols.map(item => <option key={item.symbol} value={item.symbol}>{item.assetClass.toUpperCase()} · {item.symbol} · {item.description ?? ""}</option>)}</select></label>
               {bridgeError && <p role="alert" className="mb-3 border-l-2 border-[var(--down)] bg-[var(--down-soft)] px-2 py-1.5 text-[11px] text-[var(--down)]">{bridgeError}</p>}
               <div className="mb-3 grid grid-cols-2 gap-2"><label><span className="label mb-1 block">Side</span><select className="field w-full" value={side} onChange={event => setSide(event.target.value as Side)}><option value="buy">BUY</option><option value="sell">SELL</option></select></label><label><span className="label mb-1 block">Volume</span><input className="field w-full" value={volume} onChange={event => setVolume(event.target.value)} inputMode="decimal" /></label></div>
               <div className="mb-3 grid grid-cols-2 gap-2"><label><span className="label mb-1 block">SL</span><input className="field w-full" value={sl} onChange={event => setSl(event.target.value)} inputMode="decimal" placeholder="—" /></label><label><span className="label mb-1 block">TP</span><input className="field w-full" value={tp} onChange={event => setTp(event.target.value)} inputMode="decimal" placeholder="—" /></label></div>
