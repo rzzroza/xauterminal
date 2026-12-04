@@ -1,16 +1,13 @@
 import "dotenv/config";
 import express from "express";
-import { createServer } from "http";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
 import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
-import { serveStatic, setupVite } from "./vite";
-import { startAutoTradeWorker } from "../autoTrade";
-import { ENV } from "./env";
+import { serveStatic } from "./static";
 
-export async function createApp(devServer?: ReturnType<typeof createServer>) {
+export async function createApp(devServer?: import("http").Server) {
   const app = express();
   // tRPC payloads are bounded by router schemas; keep the parser limit close to those bounds.
   app.use(express.json({ limit: "2mb" }));
@@ -51,33 +48,11 @@ export async function createApp(devServer?: ReturnType<typeof createServer>) {
   if (process.env.NODE_ENV === "development") {
     // The dev HMR server needs the HTTP server; the server entrypoint supplies it.
     // Serverless production functions use the already-built static fallback below.
-    await setupVite(app, devServer ?? createServer(app));
+    if (!devServer) throw new Error("Development app requires an HTTP server.");
+    const { setupVite } = await import("./vite");
+    await setupVite(app, devServer);
   } else {
     serveStatic(app);
   }
   return app;
-}
-
-async function startServer() {
-  const server = createServer();
-  const app = await createApp(server);
-  server.on("request", app);
-
-  const port = Number(process.env.PORT || "3000");
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");
-  server.on("error", error => { console.error("Server failed:", error.message); process.exit(1); });
-  server.listen(port, "0.0.0.0", () => {
-    console.log(`Server listening on port ${port}`);
-    const persistentRuntime = process.env.AUTO_TRADE_PERSISTENT_RUNTIME === "true";
-    if (ENV.autoTradeWorkerEnabled && persistentRuntime && ENV.mt5BridgeUrl) {
-      console.log(`Auto-trade worker enabled; poll=${ENV.autoTradePollMs}ms`);
-      startAutoTradeWorker();
-    } else if (ENV.autoTradeWorkerEnabled) {
-      console.warn("Auto-trade worker tidak dimulai: butuh AUTO_TRADE_PERSISTENT_RUNTIME=true dan MT5_BRIDGE_URL.");
-    }
-  });
-}
-
-if (process.env.VERCEL !== "1") {
-  startServer().catch(error => { console.error(error); process.exit(1); });
 }
