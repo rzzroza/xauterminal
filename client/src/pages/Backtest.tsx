@@ -371,7 +371,7 @@ export default function Backtest() {
 
   return (
     <TerminalShell>
-      <div className="grid min-w-0 gap-3 lg:grid-cols-[318px_minmax(0,1fr)]">
+      <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(260px,318px)_minmax(0,1fr)]">
         {/* ---------------- config rail ---------------- */}
         <div className="flex min-w-0 flex-col gap-3">
           <Panel title="Strategi" meta={meta.tagline} bracket>
@@ -581,7 +581,7 @@ export default function Backtest() {
                         : null
                     }
                     lastPrice={result.candles[cursor]?.c ?? null}
-                    height={392}
+                    height={320}
                   />
                   {view?.pos && (
                     <div className="absolute right-2 top-2 flex items-center gap-2 border border-[var(--hair)] bg-black/60 px-2 py-1 backdrop-blur">
@@ -736,9 +736,9 @@ export default function Backtest() {
                 <Panel
                   title="Trade log"
                   meta={`${Math.min(60, view.trades.length)} / ${view.trades.length} tertutup`}
-                  bodyClassName="max-h-[260px] overflow-auto scroll-thin"
+                  bodyClassName="min-w-0 max-h-[260px] overflow-auto scroll-thin"
                 >
-                  <table className="w-full min-w-[420px] border-collapse">
+                  <table className="w-full min-w-[360px] border-collapse sm:min-w-[420px]">
                     <thead className="sticky top-0 bg-[var(--panel)]">
                       <tr className="border-b border-[var(--hair)] text-left">
                         {[

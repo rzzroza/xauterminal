@@ -29,42 +29,6 @@ const NAV = [
   { href: "/backtest", label: "Backtest" },
 ];
 
-function NavTabs({ location }: { location: string }) {
-  return (
-    <nav
-      aria-label="Halaman terminal"
-      className="flex items-stretch border border-[var(--hair)]"
-    >
-      {NAV.map(item => {
-        const active =
-          item.href === "/" ? location === "/" : location.startsWith(item.href);
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            aria-current={active ? "page" : undefined}
-            className={`relative flex items-center gap-2 px-3 py-1.5 transition-colors ${
-              active
-                ? "bg-[var(--amber-soft)] text-[var(--amber)]"
-                : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
-            }`}
-          >
-            <span
-              className="label"
-              style={{ color: active ? "var(--amber)" : undefined }}
-            >
-              {item.label}
-            </span>
-            {active && (
-              <span className="absolute inset-x-0 -bottom-px h-px bg-[var(--amber)]" />
-            )}
-          </Link>
-        );
-      })}
-    </nav>
-  );
-}
-
 function TickerTape({
   quote,
 }: {
@@ -186,32 +150,18 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
                 {fmtClockUtc(now)}
               </div>
             </div>
-            <div className="hidden lg:block">
-              <NavTabs location={location} />
-            </div>
           </div>
         </div>
 
         <div className="hidden sm:block">
           <TickerTape quote={quote} />
         </div>
-
-        <div className="flex items-center gap-2 border-b border-[var(--hair)] px-3 py-1.5 lg:hidden">
-          <NavTabs location={location} />
-          <span
-            className={`num ml-auto hidden text-[10px] sm:inline ${signedClass(quote?.change ?? 0)}`}
-          >
-            {quote
-              ? `H ${fmtPrice(quote.high)} · L ${fmtPrice(quote.low)}`
-              : "—"}
-          </span>
-        </div>
       </header>
 
       <main
         id="main"
         tabIndex={-1}
-        className="flex-1 px-3 py-3 pb-24 sm:px-5 lg:pb-5"
+        className="flex-1 px-3 py-3 pb-24 sm:px-5 sm:pb-24"
       >
         {children}
       </main>
@@ -227,7 +177,7 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
 
       <nav
         aria-label="Navigasi utama"
-        className="fixed inset-x-0 bottom-0 z-30 flex border-t border-[var(--hair)] bg-[rgba(8,9,10,0.96)] pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 flex border-t border-[var(--hair)] bg-[rgba(8,9,10,0.96)] pb-[env(safe-area-inset-bottom)] backdrop-blur"
       >
         {NAV.map(item => {
           const active =
@@ -239,7 +189,7 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
               key={item.href}
               href={item.href}
               aria-current={active ? "page" : undefined}
-              className={`relative flex flex-1 flex-col items-center gap-1 py-2.5 ${
+              className={`relative flex min-h-12 flex-1 flex-col items-center justify-center gap-1 py-2.5 ${
                 active
                   ? "text-[var(--amber)]"
                   : "text-[var(--muted-foreground)]"
