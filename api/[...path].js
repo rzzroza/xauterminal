@@ -281,12 +281,6 @@ function productionConfigIssues(env = process.env) {
   }
   return issues;
 }
-function assertProductionConfig(env = process.env) {
-  const issues = productionConfigIssues(env);
-  if (issues.length > 0) {
-    throw new Error(`Production configuration invalid: ${issues.join("; ")}`);
-  }
-}
 
 // server/db.ts
 var IDLE_TIMEOUT_MS = 24e4;
@@ -2544,7 +2538,18 @@ async function fetchJson(url, timeout = 7e3) {
       headers: { "User-Agent": UA, Accept: "application/json" }
     });
     if (!res.ok) throw new Error("Market provider unavailable");
-    return await res.json();
+    const contentType = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    if (contentType && contentType !== "application/json" && !contentType.endsWith("+json")) {
+      throw new Error("Market provider returned a non-JSON response");
+    }
+    try {
+      return await res.json();
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        throw new Error("Market provider returned invalid JSON");
+      }
+      throw error;
+    }
   } finally {
     clearTimeout(timer);
   }
@@ -4492,7 +4497,6 @@ function registerHealthRoutes(app) {
 
 // server/_core/apiApp.ts
 async function createApiApp() {
-  assertProductionConfig();
   const app = express();
   installSecurityMiddleware(app);
   app.use(express.json({ limit: "2mb" }));

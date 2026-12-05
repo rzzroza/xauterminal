@@ -8,10 +8,11 @@ import { createContext } from "./context";
 import { registerAutomationRoutes } from "./automation";
 import { installSecurityMiddleware } from "./security";
 import { registerHealthRoutes } from "./health";
-import { assertProductionConfig } from "./env";
 
 export async function createApiApp() {
-  assertProductionConfig();
+  // Keep serverless public routes available when platform services are
+  // misconfigured. /api/ready reports production issues, while persistent
+  // server startup still fails closed in start.ts.
   const app = express();
   installSecurityMiddleware(app);
   app.use(express.json({ limit: "2mb" }));

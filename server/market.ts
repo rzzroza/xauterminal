@@ -64,7 +64,26 @@ async function fetchJson<T>(url: string, timeout = 7_000): Promise<T> {
       headers: { "User-Agent": UA, Accept: "application/json" },
     });
     if (!res.ok) throw new Error("Market provider unavailable");
-    return (await res.json()) as T;
+    const contentType = res.headers
+      .get("content-type")
+      ?.split(";")[0]
+      .trim()
+      .toLowerCase();
+    if (
+      contentType &&
+      contentType !== "application/json" &&
+      !contentType.endsWith("+json")
+    ) {
+      throw new Error("Market provider returned a non-JSON response");
+    }
+    try {
+      return (await res.json()) as T;
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        throw new Error("Market provider returned invalid JSON");
+      }
+      throw error;
+    }
   } finally {
     clearTimeout(timer);
   }

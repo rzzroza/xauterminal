@@ -5,6 +5,8 @@ import { tickAutoTrade } from "../direct/service";
 import { assertProductionConfig, ENV } from "./env";
 
 async function startServer() {
+  // Unlike the Vercel request app, the persistent runtime must not start with
+  // incomplete credentials or database configuration.
   assertProductionConfig();
   const server = createServer();
   const app = await createApp(server);
