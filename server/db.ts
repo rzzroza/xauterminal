@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import {
@@ -77,6 +77,35 @@ export async function getDb() {
   return _db;
 }
 
+export async function checkDatabase() {
+  const db = await getDb();
+  if (!db) return false;
+  await db.execute(sql`select 1`);
+  // Readiness must distinguish a reachable database from one that has not had
+  // the safety/session migration applied yet.
+  await db.execute(sql`select sessionVersion from users limit 0`);
+  await db.execute(
+    sql`select needsReconciliation from direct_auto_configs limit 0`
+  );
+  await db.execute(sql`select orderLinkId from direct_order_logs limit 0`);
+  await db.execute(
+    sql`select reconciliationOutcome from direct_order_logs limit 0`
+  );
+  const indexResult = (await db.execute(sql`
+    select count(*) as indexCount
+    from information_schema.statistics
+    where table_schema = database()
+      and table_name = 'direct_order_logs'
+      and index_name = 'direct_order_logs_order_link_idx'
+      and column_name = 'orderLinkId'
+      and non_unique = 0
+  `)) as unknown as [Array<{ indexCount: number | string }>, unknown];
+  if (Number(indexResult[0]?.[0]?.indexCount ?? 0) !== 1) {
+    throw new Error("Required unique order-link index is missing.");
+  }
+  return true;
+}
+
 export async function upsertUser(user: InsertUser): Promise<void> {
   if (!user.openId) {
     throw new Error("User openId is required for upsert");
@@ -149,6 +178,15 @@ export async function getUserByOpenId(openId: string) {
     .limit(1);
 
   return result.length > 0 ? result[0] : undefined;
+}
+
+export async function revokeUserSessions(openId: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db
+    .update(users)
+    .set({ sessionVersion: sql`${users.sessionVersion} + 1` })
+    .where(eq(users.openId, openId));
 }
 
 /* ------------------------------------------------------------------ *

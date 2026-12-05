@@ -1,12 +1,27 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomBytes } from "node:crypto";
 import { openSecret, sealSecret } from "./crypto";
-import { mexcSignature, roundToStep, type DirectInstrument } from "./mexc";
+import {
+  mexcSignature,
+  parseDirectPositions,
+  roundToStep,
+  type DirectInstrument,
+} from "./mexc";
+import {
+  hasBlockingAutoConfig,
+  ownsAutoConfigLease,
+  validateReconciliationEvidence,
+} from "./store";
 import {
   assertLiveAllowed,
   DirectTradeError,
+  filterClosedDirectCandles,
+  isDirectCandleFresh,
+  makeAutoOrderLinkId,
+  signalQty,
   validateOrderShape,
 } from "./service";
+import type { StrategySignal } from "../../client/src/lib/engine";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -62,6 +77,18 @@ describe("mexc adapter", () => {
     expect(roundToStep(0.0019, 0.001)).toBe(0.001);
     expect(roundToStep(12.3456, 0.01)).toBe(12.34);
     expect(Number.isNaN(roundToStep(1, 0))).toBe(true);
+  });
+
+  it("keeps open positions from unsupported symbols for account-wide limits", () => {
+    const positions = parseDirectPositions([
+      { symbol: "XAUT_USDT", positionType: 1, holdVol: "1" },
+      { symbol: "DOGE_USDT", positionType: 2, holdVol: "2" },
+      { symbol: "ETH_USDT", positionType: 1, holdVol: "0" },
+    ]);
+    expect(positions.map(position => position.symbol)).toEqual([
+      "XAUT_USDT",
+      "DOGE_USDT",
+    ]);
   });
 });
 
@@ -125,6 +152,108 @@ describe("direct order validation", () => {
         { side: "buy", qty: 0.01, stopLoss: null, takeProfit: null }
       )
     ).toThrow(/tidak sedang tradeable/);
+  });
+});
+
+describe("auto-trade safety helpers", () => {
+  const signal: StrategySignal = {
+    side: "buy",
+    stop: 2380,
+    target: 2450,
+    reason: "test",
+    ref: 2400,
+  };
+
+  it("does not round a risk-sized quantity up to the exchange minimum", () => {
+    const minSizeInstrument = { ...instrument, qtyStep: 0.01, minQty: 0.01 };
+    expect(signalQty(10, 1, signal, minSizeInstrument)).toBeNull();
+  });
+
+  it("floors a valid quantity and keeps modeled stop loss within budget", () => {
+    vi.stubEnv("DIRECT_MAX_NOTIONAL_USDT", "500");
+    const qty = signalQty(100, 1, signal, instrument);
+    expect(qty).toBe(0.048);
+    expect(qty! * (instrument.ask! - signal.stop)).toBeLessThanOrEqual(1);
+  });
+
+  it("uses only fully closed bars and rejects stale latest bars", () => {
+    const candles = [
+      { t: 0, o: 1, h: 2, l: 0.5, c: 1, v: 1 },
+      { t: 60_000, o: 1, h: 2, l: 0.5, c: 1, v: 1 },
+    ];
+    expect(filterClosedDirectCandles(candles, "1m", 90_000)).toHaveLength(1);
+    expect(isDirectCandleFresh(0, "1m", 120_000)).toBe(true);
+    expect(isDirectCandleFresh(0, "1m", 120_001)).toBe(false);
+  });
+
+  it("builds compact deterministic order IDs with the complete bar timestamp", () => {
+    const barTime = 1_765_000_000_000;
+    const first = makeAutoOrderLinkId("direct_config", barTime);
+    const second = makeAutoOrderLinkId("direct_config", barTime + 60_000);
+    expect(first).not.toBe(second);
+    expect(first.length).toBeLessThanOrEqual(32);
+    expect(first.endsWith(barTime.toString(36))).toBe(true);
+  });
+
+  it("blocks other running or unresolved configurations on the same account", () => {
+    expect(
+      hasBlockingAutoConfig(
+        [
+          { id: "current", state: "running", needsReconciliation: false },
+          { id: "other", state: "running", needsReconciliation: false },
+        ],
+        "current"
+      )
+    ).toBe(true);
+    expect(
+      hasBlockingAutoConfig(
+        [
+          { id: "current", state: "running", needsReconciliation: false },
+          { id: "other", state: "stopped", needsReconciliation: true },
+        ],
+        "current"
+      )
+    ).toBe(true);
+    expect(
+      hasBlockingAutoConfig(
+        [
+          { id: "current", state: "running", needsReconciliation: false },
+          { id: "other", state: "stopped", needsReconciliation: false },
+        ],
+        "current"
+      )
+    ).toBe(false);
+  });
+
+  it("does not accept a late exchange response after the lease token changes", () => {
+    expect(ownsAutoConfigLease({ leaseToken: "lease-new" }, "lease-old")).toBe(
+      false
+    );
+    expect(ownsAutoConfigLease({ leaseToken: "lease-new" }, "lease-new")).toBe(
+      true
+    );
+    expect(ownsAutoConfigLease(undefined, "lease-old")).toBe(false);
+  });
+
+  it("requires an exchange order ID when a manual match is claimed", () => {
+    expect(() =>
+      validateReconciliationEvidence({ outcome: "matched" })
+    ).toThrow(/ID order MEXC wajib dicatat/);
+    expect(() =>
+      validateReconciliationEvidence({
+        outcome: "matched",
+        exchangeOrderId: "mexc-123",
+      })
+    ).not.toThrow();
+    expect(() =>
+      validateReconciliationEvidence({ outcome: "not_found" })
+    ).not.toThrow();
+    expect(() =>
+      validateReconciliationEvidence({
+        outcome: "rejected",
+        exchangeOrderId: "mexc-123",
+      })
+    ).toThrow(/hanya boleh dicatat/);
   });
 });
 

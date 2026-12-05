@@ -44,3 +44,61 @@ export const ENV = {
     return process.env.AUTOMATION_SECRET ?? "";
   },
 };
+
+export function productionConfigIssues(env: NodeJS.ProcessEnv = process.env) {
+  if (env.NODE_ENV !== "production") return [];
+  const issues: string[] = [];
+  if (!env.MANUS_PROJECT_ID?.trim())
+    issues.push("MANUS_PROJECT_ID is required");
+  if (!env.MANUS_OAUTH_API_URL?.trim()) {
+    issues.push("MANUS_OAUTH_API_URL is required");
+  } else {
+    try {
+      if (new URL(env.MANUS_OAUTH_API_URL).protocol !== "https:")
+        issues.push("MANUS_OAUTH_API_URL must use HTTPS");
+    } catch {
+      issues.push("MANUS_OAUTH_API_URL must be a valid URL");
+    }
+  }
+  if (!env.DATABASE_URL?.trim()) {
+    issues.push("DATABASE_URL is required");
+  } else {
+    try {
+      const url = new URL(env.DATABASE_URL);
+      if (!(["mysql:", "mysql2:"].includes(url.protocol) && url.hostname))
+        issues.push("DATABASE_URL must be a valid MySQL URL");
+    } catch {
+      issues.push("DATABASE_URL must be a valid MySQL URL");
+    }
+  }
+  if (!env.MANUS_JWT_SECRET || Buffer.byteLength(env.MANUS_JWT_SECRET) < 32)
+    issues.push("MANUS_JWT_SECRET must contain at least 32 bytes");
+
+  if (
+    env.AUTO_TRADE_WORKER_ENABLED === "true" &&
+    env.AUTO_TRADE_PERSISTENT_RUNTIME !== "true"
+  ) {
+    issues.push(
+      "AUTO_TRADE_WORKER_ENABLED requires AUTO_TRADE_PERSISTENT_RUNTIME=true"
+    );
+  }
+  if (env.DIRECT_LIVE_ENABLED === "true") {
+    const key = env.EXCHANGE_ENCRYPTION_KEY ?? "";
+    if (Buffer.from(key, "base64").length !== 32)
+      issues.push(
+        "EXCHANGE_ENCRYPTION_KEY must be a Base64-encoded 32-byte key"
+      );
+    if (!env.AUTOMATION_SECRET || Buffer.byteLength(env.AUTOMATION_SECRET) < 32)
+      issues.push(
+        "AUTOMATION_SECRET must contain at least 32 bytes when Live is enabled"
+      );
+  }
+  return issues;
+}
+
+export function assertProductionConfig(env: NodeJS.ProcessEnv = process.env) {
+  const issues = productionConfigIssues(env);
+  if (issues.length > 0) {
+    throw new Error(`Production configuration invalid: ${issues.join("; ")}`);
+  }
+}

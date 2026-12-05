@@ -276,21 +276,36 @@ function normalizedCandleLimit(limit: number) {
   return Math.min(3000, Math.max(60, Math.ceil(limit / 100) * 100));
 }
 
+export function isCandleClosed(
+  candle: Candle,
+  interval: Timeframe,
+  now = Date.now()
+) {
+  return Number.isFinite(candle.t) && candle.t + timeframeMs[interval] <= now;
+}
+
 export async function getCandles(
   interval: Timeframe,
-  limit: number
+  limit: number,
+  closedOnly = false
 ): Promise<CandleSeries> {
   const requested = Math.min(Math.max(Math.round(limit), 60), 3000);
   const cacheLimit = normalizedCandleLimit(requested);
   const key = `${interval}:${cacheLimit}`;
+  const take = (series: CandleSeries) => {
+    const candles = closedOnly
+      ? series.candles.filter(candle => isCandleClosed(candle, interval))
+      : series.candles;
+    return { ...series, candles: candles.slice(-requested) };
+  };
   const hit = candleCache.get(key);
   if (hit && Date.now() - hit.at < CANDLE_TTL) {
-    return { ...hit.series, candles: hit.series.candles.slice(-requested) };
+    return take(hit.series);
   }
   const existing = candleInflight.get(key);
   if (existing) {
     const series = await existing;
-    return { ...series, candles: series.candles.slice(-requested) };
+    return take(series);
   }
 
   const load = (async () => {
@@ -328,7 +343,7 @@ export async function getCandles(
   candleInflight.set(key, load);
   try {
     const series = await load;
-    return { ...series, candles: series.candles.slice(-requested) };
+    return take(series);
   } finally {
     candleInflight.delete(key);
   }

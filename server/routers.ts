@@ -4,7 +4,12 @@ import { TRPCError } from "@trpc/server";
 import { DEFAULT_PARAMS, STRATEGY_IDS } from "../client/src/lib/engine";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
-import { deleteBacktestRun, listBacktestRuns, saveBacktestRun } from "./db";
+import {
+  deleteBacktestRun,
+  listBacktestRuns,
+  revokeUserSessions,
+  saveBacktestRun,
+} from "./db";
 import { getCandles, getQuote, isTimeframe } from "./market";
 import { MEXCError } from "./direct/mexc";
 import {
@@ -15,6 +20,7 @@ import {
   getDirectMarket,
   getDirectOverview,
   getOrderLogs,
+  reconcileAutoTrade,
   startAutoTrade as startDirectAuto,
   stopAutoTrade as stopDirectAuto,
 } from "./direct/service";
@@ -33,18 +39,8 @@ const strategyParamsSchema = z.object({
   lookback: z.number().int().min(3).max(240),
   volMult: z.number().finite().min(0.2).max(10),
   atrMult: z.number().finite().min(0.2).max(10),
-  scalpFast: z
-    .number()
-    .int()
-    .min(2)
-    .max(50)
-    .default(DEFAULT_PARAMS.scalpFast),
-  scalpSlow: z
-    .number()
-    .int()
-    .min(3)
-    .max(100)
-    .default(DEFAULT_PARAMS.scalpSlow),
+  scalpFast: z.number().int().min(2).max(50).default(DEFAULT_PARAMS.scalpFast),
+  scalpSlow: z.number().int().min(3).max(100).default(DEFAULT_PARAMS.scalpSlow),
   stochPeriod: z
     .number()
     .int()
@@ -57,96 +53,36 @@ const strategyParamsSchema = z.object({
     .min(1)
     .max(20)
     .default(DEFAULT_PARAMS.stochSmooth),
-  stochLow: z
-    .number()
-    .finite()
-    .min(1)
-    .max(49)
-    .default(DEFAULT_PARAMS.stochLow),
+  stochLow: z.number().finite().min(1).max(49).default(DEFAULT_PARAMS.stochLow),
   stochHigh: z
     .number()
     .finite()
     .min(51)
     .max(99)
     .default(DEFAULT_PARAMS.stochHigh),
-  bbPeriod: z
-    .number()
-    .int()
-    .min(5)
-    .max(100)
-    .default(DEFAULT_PARAMS.bbPeriod),
-  bbStd: z
-    .number()
-    .finite()
-    .min(0.5)
-    .max(5)
-    .default(DEFAULT_PARAMS.bbStd),
-  rsiPeriod: z
-    .number()
-    .int()
-    .min(2)
-    .max(100)
-    .default(DEFAULT_PARAMS.rsiPeriod),
-  rsiLow: z
-    .number()
-    .finite()
-    .min(1)
-    .max(49)
-    .default(DEFAULT_PARAMS.rsiLow),
-  rsiHigh: z
-    .number()
-    .finite()
-    .min(51)
-    .max(99)
-    .default(DEFAULT_PARAMS.rsiHigh),
-  adxPeriod: z
-    .number()
-    .int()
-    .min(2)
-    .max(100)
-    .default(DEFAULT_PARAMS.adxPeriod),
-  adxMin: z
-    .number()
-    .finite()
-    .min(5)
-    .max(60)
-    .default(DEFAULT_PARAMS.adxMin),
-  trendFast: z
-    .number()
-    .int()
-    .min(5)
-    .max(200)
-    .default(DEFAULT_PARAMS.trendFast),
+  bbPeriod: z.number().int().min(5).max(100).default(DEFAULT_PARAMS.bbPeriod),
+  bbStd: z.number().finite().min(0.5).max(5).default(DEFAULT_PARAMS.bbStd),
+  rsiPeriod: z.number().int().min(2).max(100).default(DEFAULT_PARAMS.rsiPeriod),
+  rsiLow: z.number().finite().min(1).max(49).default(DEFAULT_PARAMS.rsiLow),
+  rsiHigh: z.number().finite().min(51).max(99).default(DEFAULT_PARAMS.rsiHigh),
+  adxPeriod: z.number().int().min(2).max(100).default(DEFAULT_PARAMS.adxPeriod),
+  adxMin: z.number().finite().min(5).max(60).default(DEFAULT_PARAMS.adxMin),
+  trendFast: z.number().int().min(5).max(200).default(DEFAULT_PARAMS.trendFast),
   trendSlow: z
     .number()
     .int()
     .min(20)
     .max(400)
     .default(DEFAULT_PARAMS.trendSlow),
-  macdFast: z
-    .number()
-    .int()
-    .min(2)
-    .max(100)
-    .default(DEFAULT_PARAMS.macdFast),
-  macdSlow: z
-    .number()
-    .int()
-    .min(3)
-    .max(200)
-    .default(DEFAULT_PARAMS.macdSlow),
+  macdFast: z.number().int().min(2).max(100).default(DEFAULT_PARAMS.macdFast),
+  macdSlow: z.number().int().min(3).max(200).default(DEFAULT_PARAMS.macdSlow),
   macdSignal: z
     .number()
     .int()
     .min(2)
     .max(100)
     .default(DEFAULT_PARAMS.macdSignal),
-  fibLow: z
-    .number()
-    .finite()
-    .min(0.1)
-    .max(0.9)
-    .default(DEFAULT_PARAMS.fibLow),
+  fibLow: z.number().finite().min(0.1).max(0.9).default(DEFAULT_PARAMS.fibLow),
   fibHigh: z
     .number()
     .finite()
@@ -200,7 +136,8 @@ function mapDirectError(error: unknown): never {
 export const appRouter = router({
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
-    logout: publicProcedure.mutation(({ ctx }) => {
+    logout: protectedProcedure.mutation(async ({ ctx }) => {
+      await revokeUserSessions(ctx.user.openId);
       const cookieOptions = getSessionCookieOptions(ctx.req);
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
       return {
@@ -222,11 +159,16 @@ export const appRouter = router({
         z.object({
           interval: timeframeSchema.default("5m"),
           limit: z.number().int().min(60).max(3000).default(240),
+          closedOnly: z.boolean().default(false),
         })
       )
       .query(async ({ input }) => {
         const interval = isTimeframe(input.interval) ? input.interval : "5m";
-        const series = await getCandles(interval, input.limit);
+        const series = await getCandles(
+          interval,
+          input.limit,
+          input.closedOnly
+        );
         return series;
       }),
   }),
@@ -307,6 +249,27 @@ export const appRouter = router({
       .mutation(async ({ ctx, input }) => {
         try {
           return await stopDirectAuto(ctx.user.openId, input.id);
+        } catch (error) {
+          mapDirectError(error);
+        }
+      }),
+    reconcileAuto: protectedProcedure
+      .input(
+        z.object({
+          id: z.string().min(1).max(80),
+          outcome: z.enum(["matched", "not_found", "rejected"]),
+          exchangeOrderId: z.string().trim().min(1).max(64).optional(),
+          confirmed: z.literal(true),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          return await reconcileAutoTrade({
+            userId: ctx.user.openId,
+            id: input.id,
+            outcome: input.outcome,
+            exchangeOrderId: input.exchangeOrderId,
+          });
         } catch (error) {
           mapDirectError(error);
         }

@@ -1,6 +1,6 @@
 import {
   COOKIE_NAME,
-  ONE_YEAR_MS,
+  SESSION_TTL_MS,
   OAUTH_STATE_COOKIE,
   decodeOAuthState,
 } from "@shared/const";
@@ -58,16 +58,19 @@ export function registerOAuthRoutes(app: Express) {
         loginMethod: userInfo.loginMethod ?? userInfo.platform ?? null,
         lastSignedIn: new Date(),
       });
+      const storedUser = await db.getUserByOpenId(userInfo.openId);
+      if (!storedUser) throw new Error("User record is unavailable");
 
       const sessionToken = await sdk.createSessionToken(userInfo.openId, {
         name: userInfo.name || "",
-        expiresInMs: ONE_YEAR_MS,
+        expiresInMs: SESSION_TTL_MS,
+        sessionVersion: storedUser.sessionVersion,
       });
 
       const cookieOptions = getSessionCookieOptions(req);
       res.cookie(COOKIE_NAME, sessionToken, {
         ...cookieOptions,
-        maxAge: ONE_YEAR_MS,
+        maxAge: SESSION_TTL_MS,
       });
 
       res.redirect(302, "/");

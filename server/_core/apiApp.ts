@@ -7,13 +7,16 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { registerAutomationRoutes } from "./automation";
 import { installSecurityMiddleware } from "./security";
+import { registerHealthRoutes } from "./health";
+import { assertProductionConfig } from "./env";
 
 export async function createApiApp() {
+  assertProductionConfig();
   const app = express();
   installSecurityMiddleware(app);
   app.use(express.json({ limit: "2mb" }));
   app.use(express.urlencoded({ limit: "128kb", extended: true }));
-  app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
+  registerHealthRoutes(app);
   app.get("/api/platform/config.js", (_req, res) => {
     res
       .set("Cache-Control", "no-store")

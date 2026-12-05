@@ -132,8 +132,7 @@ export default function Backtest() {
     return normalizeParams(raw);
   }, [paramText]);
 
-  const meta =
-    STRATEGIES.find(s => s.id === strategy) ?? STRATEGIES[0];
+  const meta = STRATEGIES.find(s => s.id === strategy) ?? STRATEGIES[0];
   const deferredCursor = useDeferredValue(cursor);
 
   const runsQuery = trpc.backtest.listRuns.useQuery(
@@ -160,6 +159,7 @@ export default function Backtest() {
       const data = await utils.market.candles.fetch({
         interval: timeframe,
         limit: requestedBars,
+        closedOnly: true,
       });
       if (!data?.candles?.length)
         throw new Error("Feed mengembalikan data kosong.");
@@ -348,7 +348,9 @@ export default function Backtest() {
       const saved = normalizeParams(
         JSON.parse(runRow.params) as Partial<StrategyParams>
       );
-      setStrategy(isStrategyId(runRow.strategy) ? runRow.strategy : "orderflow");
+      setStrategy(
+        isStrategyId(runRow.strategy) ? runRow.strategy : "orderflow"
+      );
       setTimeframe(
         TF.some(item => item.value === runRow.timeframe)
           ? (runRow.timeframe as Timeframe)
@@ -439,9 +441,7 @@ export default function Backtest() {
                     label={PARAM_DEFS[key].label}
                     value={paramText[key]}
                     hint={PARAM_DEFS[key].hint}
-                    onChange={v =>
-                      setParamText(p => ({ ...p, [key]: v }))
-                    }
+                    onChange={v => setParamText(p => ({ ...p, [key]: v }))}
                   />
                 ))}
               <TextField

@@ -336,17 +336,8 @@ export type DirectPosition = {
   stopLoss: number | null;
   takeProfit: number | null;
 };
-export async function getDirectPositions(
-  credentials: MEXCCredentials,
-  symbol?: string
-): Promise<DirectPosition[]> {
-  const result = await send(
-    "GET",
-    "/api/v1/private/position/open_positions",
-    symbol ? { symbol: normalizeMexcSymbol(symbol) } : {},
-    undefined,
-    credentials
-  );
+
+export function parseDirectPositions(result: unknown): DirectPosition[] {
   const parsed = z.array(z.record(z.string(), z.unknown())).safeParse(result);
   if (!parsed.success)
     throw new MEXCError(
@@ -367,7 +358,21 @@ export async function getDirectPositions(
         takeProfit: toNumber(row.takeProfitPrice) || null,
       };
     })
-    .filter(row => row.size > 0 && row.symbol in SYMBOLS);
+    .filter(row => row.size > 0);
+}
+
+export async function getDirectPositions(
+  credentials: MEXCCredentials,
+  symbol?: string
+): Promise<DirectPosition[]> {
+  const result = await send(
+    "GET",
+    "/api/v1/private/position/open_positions",
+    symbol ? { symbol: normalizeMexcSymbol(symbol) } : {},
+    undefined,
+    credentials
+  );
+  return parseDirectPositions(result);
 }
 
 export type DirectOrderInput = {

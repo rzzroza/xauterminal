@@ -29,10 +29,14 @@ import {
   listDirectOrderLogs,
   listExchangeAccounts,
   listRunningAutoConfigs,
-  logDirectOrder,
+  completeAutoOrderAttempt,
+  markAutoOrderAttemptUnknown,
+  prepareAutoOrderAttempt,
+  reconcileAutoOrders,
   releaseAutoConfig,
   saveExchangeAccount,
-  updateAutoConfig,
+  stopAutoConfig,
+  updateClaimedAutoConfig,
   upsertAutoConfig,
 } from "./store";
 import { directAutoConfigs, type DirectAutoConfig } from "../../drizzle/schema";
@@ -257,6 +261,18 @@ export type AutoTradeStartInput = {
 
 export async function startAutoTrade(input: AutoTradeStartInput) {
   assertLiveAllowed();
+  if (
+    input.timeframe === "1m" &&
+    !(
+      ENV.autoTradeWorkerEnabled &&
+      process.env.AUTO_TRADE_PERSISTENT_RUNTIME === "true"
+    )
+  ) {
+    throw new DirectTradeError(
+      "Timeframe 1m memerlukan persistent worker; scheduler GitHub berjalan minimal setiap 5 menit.",
+      "PERSISTENT_WORKER_REQUIRED"
+    );
+  }
   const account = await getExchangeAccount(input.userId, "live");
   credentialsOf(account);
   const symbol = normalizeMexcSymbol(input.symbol);
@@ -271,7 +287,10 @@ export async function startAutoTrade(input: AutoTradeStartInput) {
     timeframe: input.timeframe,
     strategy: input.strategy.strategy,
     params: JSON.stringify(input.strategy.params),
-    bars: Math.min(1_000, Math.max(60, input.strategy.bars)),
+    bars: Math.min(
+      1_000,
+      Math.max(60, input.candleLimit ?? input.strategy.bars)
+    ),
     balance: input.strategy.balance,
     spread: input.strategy.spread,
     commissionPerLot: input.strategy.commissionPerLot,
@@ -286,18 +305,7 @@ export async function startAutoTrade(input: AutoTradeStartInput) {
 }
 
 export async function stopAutoTrade(userId: string, id: string) {
-  const config = await getAutoConfig(id);
-  if (!config || config.userId !== userId) {
-    throw new DirectTradeError(
-      "Konfigurasi auto-trade tidak ditemukan.",
-      "NOT_FOUND"
-    );
-  }
-  await updateAutoConfig(id, {
-    state: "stopped",
-    lastReason: "dihentikan oleh user",
-  });
-  return { ok: true };
+  return stopAutoConfig(id, userId);
 }
 
 export async function getAutoTradeStatus(userId: string) {
@@ -332,31 +340,75 @@ function configToBacktest(config: DirectAutoConfig): BacktestConfig {
   };
 }
 
-function signalQty(
+export function signalQty(
   equity: number,
   riskPct: number,
   signal: StrategySignal,
   instrument: DirectInstrument
 ) {
-  const stopDistance = Math.abs(signal.ref - signal.stop);
+  const executableEntry =
+    signal.side === "buy" ? instrument.ask : instrument.bid;
+  if (executableEntry === null || !Number.isFinite(executableEntry))
+    return null;
+  const stopDistance = Math.abs(executableEntry - signal.stop);
   if (!Number.isFinite(stopDistance) || stopDistance <= 0) return null;
   const riskCash = (equity * riskPct) / 100;
   if (!Number.isFinite(riskCash) || riskCash <= 0) return null;
-  const raw = riskCash / stopDistance;
-  const clamped = Math.min(instrument.maxQty, Math.max(instrument.minQty, raw));
-  const qty = roundToStep(clamped, instrument.qtyStep);
+  const raw = Math.min(instrument.maxQty, riskCash / stopDistance);
+  const qty = roundToStep(raw, instrument.qtyStep);
   if (!Number.isFinite(qty) || qty < instrument.minQty) return null;
+  if (qty * stopDistance > riskCash + 1e-9) return null;
   const price = instrument.ask ?? instrument.mark ?? 0;
   if (price > 0 && qty * price > ENV.directMaxNotionalUsdt) return null;
   return qty;
 }
 
-async function tickOne(config: DirectAutoConfig) {
+const TIMEFRAME_MS: Record<Timeframe, number> = {
+  "1m": 60_000,
+  "5m": 300_000,
+  "15m": 900_000,
+  "1h": 3_600_000,
+};
+
+export function filterClosedDirectCandles(
+  candles: Awaited<ReturnType<typeof getDirectCandles>>,
+  timeframe: Timeframe,
+  now = Date.now()
+) {
+  const duration = TIMEFRAME_MS[timeframe];
+  return candles
+    .filter(candle => candle.t + duration <= now)
+    .sort((a, b) => a.t - b.t);
+}
+
+export function isDirectCandleFresh(
+  candleOpenTime: number,
+  timeframe: Timeframe,
+  now = Date.now()
+) {
+  const closedAt = candleOpenTime + TIMEFRAME_MS[timeframe];
+  return closedAt <= now && now - closedAt <= TIMEFRAME_MS[timeframe];
+}
+
+export function makeAutoOrderLinkId(configId: string, barTime: number) {
+  const configHash = createHash("sha256")
+    .update(configId)
+    .digest("hex")
+    .slice(0, 16);
+  return `xa_${configHash}_${barTime.toString(36)}`;
+}
+
+async function tickOne(config: DirectAutoConfig, leaseToken: string) {
   const patch: Partial<typeof directAutoConfigs.$inferInsert> = {
     lastTickAt: Date.now(),
     lastError: null,
   };
   try {
+    if (config.needsReconciliation) {
+      patch.state = "stopped";
+      patch.lastReason = "order belum direkonsiliasi; auto-trade dihentikan";
+      return patch;
+    }
     if (!ENV.directLiveEnabled) {
       patch.lastReason = "Live direct dinonaktifkan server";
       return patch;
@@ -365,17 +417,20 @@ async function tickOne(config: DirectAutoConfig) {
     const credentials = credentialsOf(account);
     const timeframe = config.timeframe as Timeframe;
 
-    const candles = await getDirectCandles(
-      config.symbol,
-      timeframe,
-      config.bars
+    const candles = filterClosedDirectCandles(
+      await getDirectCandles(config.symbol, timeframe, config.bars),
+      timeframe
     );
     if (candles.length < 5) {
       patch.lastReason = "belum cukup candle";
       return patch;
     }
-    const closed = candles.slice(0, -1);
+    const closed = candles;
     const barTime = closed[closed.length - 1].t;
+    if (!isDirectCandleFresh(barTime, timeframe)) {
+      patch.lastReason = "candle tertutup terlalu lama; signal dilewati";
+      return patch;
+    }
     if (
       config.lastProcessedBar !== null &&
       barTime <= config.lastProcessedBar
@@ -417,7 +472,7 @@ async function tickOne(config: DirectAutoConfig) {
 
     const [balance, positions] = await Promise.all([
       getDirectAccount(credentials),
-      getDirectPositions(credentials, config.symbol),
+      getDirectPositions(credentials),
     ]);
     const dayKey = new Date().toISOString().slice(0, 10);
     let dayStartEquity = config.dayStartEquity;
@@ -449,43 +504,62 @@ async function tickOne(config: DirectAutoConfig) {
       stopLoss: signal.stop,
       takeProfit: signal.target,
     });
-    const orderLinkId = `xauterm_auto_${config.id.slice(-18)}_${barTime}`.slice(
-      0,
-      36
-    );
-    const result = await placeDirectOrder(credentials, {
-      symbol: config.symbol,
-      side: signal.side,
-      qty: validated.qty,
-      stopLoss: signal.stop,
-      takeProfit: signal.target,
-      orderLinkId,
-    });
-    // Advance the deterministic bar cursor immediately after the broker
-    // response. Audit logging must not cause the same order to be submitted
-    // again on the next tick.
-    patch.lastProcessedBar = barTime;
-    patch.orderCount = config.orderCount + 1;
-    patch.lastOrderAt = Date.now();
-    await logDirectOrder({
-      userId: config.userId,
+    const orderLinkId = makeAutoOrderLinkId(config.id, barTime);
+    await prepareAutoOrderAttempt({
       configId: config.id,
-      environment: config.environment,
-      symbol: config.symbol,
-      side: signal.side,
-      qty: validated.qty,
-      stopLoss: signal.stop,
-      takeProfit: signal.target,
-      exchangeOrderId: result.orderId,
-      status: "submitted",
-      message: "auto-trade",
+      token: leaseToken,
+      barTime,
+      orderLinkId,
+      log: {
+        userId: config.userId,
+        configId: config.id,
+        environment: config.environment,
+        symbol: config.symbol,
+        side: signal.side,
+        qty: validated.qty,
+        stopLoss: signal.stop,
+        takeProfit: signal.target,
+        exchangeOrderId: null,
+        createdAt: new Date(),
+        message: null,
+      },
     });
-    patch.lastReason = `order ${signal.side} ${qty} dikirim`;
+    try {
+      const result = await placeDirectOrder(credentials, {
+        symbol: config.symbol,
+        side: signal.side,
+        qty: validated.qty,
+        stopLoss: signal.stop,
+        takeProfit: signal.target,
+        orderLinkId,
+      });
+      await completeAutoOrderAttempt({
+        configId: config.id,
+        token: leaseToken,
+        orderLinkId,
+        exchangeOrderId: result.orderId,
+      });
+      patch.lastReason = `order ${signal.side} ${validated.qty} dikonfirmasi MEXC`;
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "status order tidak diketahui";
+      await markAutoOrderAttemptUnknown({
+        configId: config.id,
+        token: leaseToken,
+        orderLinkId,
+        message,
+      });
+      patch.state = "stopped";
+      patch.needsReconciliation = true;
+      patch.lastReason =
+        "status order belum pasti; auto-trade dihentikan untuk rekonsiliasi";
+      patch.lastError = message.slice(0, 500);
+    }
     return patch;
   } catch (error) {
     patch.lastError =
       error instanceof Error ? error.message.slice(0, 500) : "auto-trade gagal";
-    patch.lastReason = "error; dicoba pada tick berikutnya";
+    patch.lastReason = "error; tidak ada pengiriman ulang order otomatis";
     return patch;
   }
 }
@@ -520,8 +594,16 @@ export async function tickAutoTrade(options?: {
       continue;
     }
     try {
-      const patch = await tickOne(config);
-      await updateAutoConfig(config.id, patch);
+      const freshConfig = await getAutoConfig(config.id);
+      if (!freshConfig) {
+        results.push({
+          id: config.id,
+          reason: "konfigurasi hilang setelah claim",
+        });
+        continue;
+      }
+      const patch = await tickOne(freshConfig, leaseToken);
+      await updateClaimedAutoConfig(config.id, leaseToken, patch);
       results.push({
         id: config.id,
         reason:
@@ -535,6 +617,21 @@ export async function tickAutoTrade(options?: {
     }
   }
   return { processed: results.length, results };
+}
+
+export async function reconcileAutoTrade(input: {
+  userId: string;
+  id: string;
+  outcome: "matched" | "not_found" | "rejected";
+  exchangeOrderId?: string;
+}) {
+  await reconcileAutoOrders({
+    configId: input.id,
+    userId: input.userId,
+    outcome: input.outcome,
+    exchangeOrderId: input.exchangeOrderId,
+  });
+  return { ok: true };
 }
 
 export { DirectStoreError };

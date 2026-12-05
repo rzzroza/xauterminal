@@ -6,6 +6,7 @@ import { createExpressMiddleware } from "@trpc/server/adapters/express";
 // shared/const.ts
 var COOKIE_NAME = "webdev_app_session";
 var ONE_YEAR_MS = 1e3 * 60 * 60 * 24 * 365;
+var SESSION_TTL_MS = 1e3 * 60 * 60 * 12;
 var AXIOS_TIMEOUT_MS = 3e4;
 var UNAUTHED_ERR_MSG = "Please login (10001)";
 var NOT_ADMIN_ERR_MSG = "You do not have required permission (10002)";
@@ -29,13 +30,14 @@ var decodeOAuthState = (state) => {
 import { parse as parseCookieHeader2 } from "cookie";
 
 // server/db.ts
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 
 // drizzle/schema.ts
 import {
   bigint,
+  boolean,
   double,
   index,
   int,
@@ -59,6 +61,7 @@ var users = mysqlTable("users", {
   email: varchar("email", { length: 320 }),
   loginMethod: varchar("loginMethod", { length: 64 }),
   role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
+  sessionVersion: int("sessionVersion").default(0).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull()
@@ -101,7 +104,7 @@ var exchangeAccounts = mysqlTable(
     id: int("id").autoincrement().primaryKey(),
     userId: varchar("userId", { length: 64 }).notNull(),
     exchange: varchar("exchange", { length: 32 }).notNull().default("mexc"),
-    environment: mysqlEnum("environment", ["live"]).notNull(),
+    environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
     label: varchar("label", { length: 96 }).notNull(),
     apiKeySealed: text("apiKeySealed").notNull(),
     apiSecretSealed: text("apiSecretSealed").notNull(),
@@ -123,7 +126,7 @@ var directAutoConfigs = mysqlTable(
     id: varchar("id", { length: 80 }).primaryKey(),
     userId: varchar("userId", { length: 64 }).notNull(),
     exchange: varchar("exchange", { length: 32 }).notNull().default("mexc"),
-    environment: mysqlEnum("environment", ["live"]).notNull(),
+    environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
     symbol: varchar("symbol", { length: 32 }).notNull(),
     timeframe: varchar("timeframe", { length: 8 }).notNull(),
     strategy: varchar("strategy", { length: 32 }).notNull(),
@@ -140,6 +143,7 @@ var directAutoConfigs = mysqlTable(
     dayKey: varchar("dayKey", { length: 10 }),
     dayStartEquity: double("dayStartEquity"),
     lastProcessedBar: bigint("lastProcessedBar", { mode: "number" }),
+    needsReconciliation: boolean("needsReconciliation").default(false).notNull(),
     orderCount: int("orderCount").notNull().default(0),
     lastOrderAt: bigint("lastOrderAt", { mode: "number" }),
     lastTickAt: bigint("lastTickAt", { mode: "number" }),
@@ -162,19 +166,26 @@ var directOrderLogs = mysqlTable(
     id: int("id").autoincrement().primaryKey(),
     userId: varchar("userId", { length: 64 }).notNull(),
     configId: varchar("configId", { length: 80 }),
-    environment: mysqlEnum("environment", ["live"]).notNull(),
+    environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
     symbol: varchar("symbol", { length: 32 }).notNull(),
     side: varchar("side", { length: 8 }).notNull(),
     qty: double("qty").notNull(),
     stopLoss: double("stopLoss"),
     takeProfit: double("takeProfit"),
     exchangeOrderId: varchar("exchangeOrderId", { length: 64 }),
+    orderLinkId: varchar("orderLinkId", { length: 32 }),
+    reconciliationOutcome: mysqlEnum("reconciliationOutcome", [
+      "matched",
+      "not_found",
+      "rejected"
+    ]),
     status: varchar("status", { length: 32 }).notNull(),
     message: varchar("message", { length: 500 }),
     createdAt: timestamp("createdAt").defaultNow().notNull()
   },
   (table) => [
-    index("direct_order_logs_user_idx").on(table.userId, table.createdAt)
+    index("direct_order_logs_user_idx").on(table.userId, table.createdAt),
+    uniqueIndex("direct_order_logs_order_link_idx").on(table.orderLinkId)
   ]
 );
 
@@ -224,6 +235,58 @@ var ENV = {
     return process.env.AUTOMATION_SECRET ?? "";
   }
 };
+function productionConfigIssues(env = process.env) {
+  if (env.NODE_ENV !== "production") return [];
+  const issues = [];
+  if (!env.MANUS_PROJECT_ID?.trim())
+    issues.push("MANUS_PROJECT_ID is required");
+  if (!env.MANUS_OAUTH_API_URL?.trim()) {
+    issues.push("MANUS_OAUTH_API_URL is required");
+  } else {
+    try {
+      if (new URL(env.MANUS_OAUTH_API_URL).protocol !== "https:")
+        issues.push("MANUS_OAUTH_API_URL must use HTTPS");
+    } catch {
+      issues.push("MANUS_OAUTH_API_URL must be a valid URL");
+    }
+  }
+  if (!env.DATABASE_URL?.trim()) {
+    issues.push("DATABASE_URL is required");
+  } else {
+    try {
+      const url = new URL(env.DATABASE_URL);
+      if (!(["mysql:", "mysql2:"].includes(url.protocol) && url.hostname))
+        issues.push("DATABASE_URL must be a valid MySQL URL");
+    } catch {
+      issues.push("DATABASE_URL must be a valid MySQL URL");
+    }
+  }
+  if (!env.MANUS_JWT_SECRET || Buffer.byteLength(env.MANUS_JWT_SECRET) < 32)
+    issues.push("MANUS_JWT_SECRET must contain at least 32 bytes");
+  if (env.AUTO_TRADE_WORKER_ENABLED === "true" && env.AUTO_TRADE_PERSISTENT_RUNTIME !== "true") {
+    issues.push(
+      "AUTO_TRADE_WORKER_ENABLED requires AUTO_TRADE_PERSISTENT_RUNTIME=true"
+    );
+  }
+  if (env.DIRECT_LIVE_ENABLED === "true") {
+    const key = env.EXCHANGE_ENCRYPTION_KEY ?? "";
+    if (Buffer.from(key, "base64").length !== 32)
+      issues.push(
+        "EXCHANGE_ENCRYPTION_KEY must be a Base64-encoded 32-byte key"
+      );
+    if (!env.AUTOMATION_SECRET || Buffer.byteLength(env.AUTOMATION_SECRET) < 32)
+      issues.push(
+        "AUTOMATION_SECRET must contain at least 32 bytes when Live is enabled"
+      );
+  }
+  return issues;
+}
+function assertProductionConfig(env = process.env) {
+  const issues = productionConfigIssues(env);
+  if (issues.length > 0) {
+    throw new Error(`Production configuration invalid: ${issues.join("; ")}`);
+  }
+}
 
 // server/db.ts
 var IDLE_TIMEOUT_MS = 24e4;
@@ -237,8 +300,8 @@ function isConnectionLost(error) {
   return typeof code === "string" && CONNECTION_LOST_CODES.has(code);
 }
 function isReadStatement(query) {
-  const sql = typeof query === "string" ? query : query?.sql;
-  return typeof sql === "string" && /^\s*(select|show)\b/i.test(sql);
+  const sql3 = typeof query === "string" ? query : query?.sql;
+  return typeof sql3 === "string" && /^\s*(select|show)\b/i.test(sql3);
 }
 function createDb(uri) {
   const pool = mysql.createPool({
@@ -273,6 +336,32 @@ async function getDb() {
     }
   }
   return _db;
+}
+async function checkDatabase() {
+  const db = await getDb();
+  if (!db) return false;
+  await db.execute(sql`select 1`);
+  await db.execute(sql`select sessionVersion from users limit 0`);
+  await db.execute(
+    sql`select needsReconciliation from direct_auto_configs limit 0`
+  );
+  await db.execute(sql`select orderLinkId from direct_order_logs limit 0`);
+  await db.execute(
+    sql`select reconciliationOutcome from direct_order_logs limit 0`
+  );
+  const indexResult = await db.execute(sql`
+    select count(*) as indexCount
+    from information_schema.statistics
+    where table_schema = database()
+      and table_name = 'direct_order_logs'
+      and index_name = 'direct_order_logs_order_link_idx'
+      and column_name = 'orderLinkId'
+      and non_unique = 0
+  `);
+  if (Number(indexResult[0]?.[0]?.indexCount ?? 0) !== 1) {
+    throw new Error("Required unique order-link index is missing.");
+  }
+  return true;
 }
 async function upsertUser(user) {
   if (!user.openId) {
@@ -329,6 +418,11 @@ async function getUserByOpenId(openId) {
   }
   const result = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
   return result.length > 0 ? result[0] : void 0;
+}
+async function revokeUserSessions(openId) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.update(users).set({ sessionVersion: sql`${users.sessionVersion} + 1` }).where(eq(users.openId, openId));
 }
 async function saveBacktestRun(run) {
   const db = await getDb();
@@ -491,20 +585,22 @@ var SDKServer = class {
       {
         openId,
         appId: ENV.appId,
-        name: options.name || ""
+        name: options.name || "",
+        sessionVersion: options.sessionVersion ?? 0
       },
       options
     );
   }
   async signSession(payload, options = {}) {
     const issuedAt = Date.now();
-    const expiresInMs = options.expiresInMs ?? ONE_YEAR_MS;
+    const expiresInMs = options.expiresInMs ?? SESSION_TTL_MS;
     const expirationSeconds = Math.floor((issuedAt + expiresInMs) / 1e3);
     const secretKey = this.getSessionSecret();
     return new SignJWT({
       openId: payload.openId,
       appId: payload.appId,
-      name: payload.name
+      name: payload.name,
+      sessionVersion: payload.sessionVersion ?? 0
     }).setProtectedHeader({ alg: "HS256", typ: "JWT" }).setIssuedAt(Math.floor(issuedAt / 1e3)).setExpirationTime(expirationSeconds).sign(secretKey);
   }
   async verifySession(cookieValue) {
@@ -518,14 +614,16 @@ var SDKServer = class {
         algorithms: ["HS256"]
       });
       const { openId, appId, name } = payload;
-      if (!isNonEmptyString(openId) || !isNonEmptyString(appId) || appId !== ENV.appId || typeof name !== "string") {
+      const sessionVersion = Number(payload.sessionVersion ?? 0);
+      if (!isNonEmptyString(openId) || !isNonEmptyString(appId) || appId !== ENV.appId || typeof name !== "string" || !Number.isSafeInteger(sessionVersion) || sessionVersion < 0) {
         console.warn("[Auth] Session payload missing required fields");
         return null;
       }
       return {
         openId,
         appId,
-        name
+        name,
+        sessionVersion
       };
     } catch (error) {
       console.warn("[Auth] Session verification failed", String(error));
@@ -581,6 +679,9 @@ var SDKServer = class {
     const sessionUserId = session.openId;
     const signedInAt = /* @__PURE__ */ new Date();
     let user = await getUserByOpenId(sessionUserId);
+    if (user && user.sessionVersion !== session.sessionVersion) {
+      throw ForbiddenError("Session has been revoked");
+    }
     if (!user) {
       try {
         const userInfo = await this.getUserInfoWithJwt(sessionToken ?? "");
@@ -592,6 +693,9 @@ var SDKServer = class {
           lastSignedIn: signedInAt
         });
         user = await getUserByOpenId(userInfo.openId);
+        if (user && user.sessionVersion !== session.sessionVersion) {
+          throw ForbiddenError("Session has been revoked");
+        }
       } catch (error) {
         console.error("[Auth] Failed to sync user from OAuth:", error);
         throw ForbiddenError("Failed to sync user info");
@@ -664,14 +768,17 @@ function registerOAuthRoutes(app) {
         loginMethod: userInfo.loginMethod ?? userInfo.platform ?? null,
         lastSignedIn: /* @__PURE__ */ new Date()
       });
+      const storedUser = await getUserByOpenId(userInfo.openId);
+      if (!storedUser) throw new Error("User record is unavailable");
       const sessionToken = await sdk.createSessionToken(userInfo.openId, {
         name: userInfo.name || "",
-        expiresInMs: ONE_YEAR_MS
+        expiresInMs: SESSION_TTL_MS,
+        sessionVersion: storedUser.sessionVersion
       });
       const cookieOptions = getSessionCookieOptions(req);
       res.cookie(COOKIE_NAME, sessionToken, {
         ...cookieOptions,
-        maxAge: ONE_YEAR_MS
+        maxAge: SESSION_TTL_MS
       });
       res.redirect(302, "/");
     } catch (error) {
@@ -2598,18 +2705,25 @@ var MAX_CANDLE_CACHE_ENTRIES = 24;
 function normalizedCandleLimit(limit) {
   return Math.min(3e3, Math.max(60, Math.ceil(limit / 100) * 100));
 }
-async function getCandles(interval, limit) {
+function isCandleClosed(candle, interval, now = Date.now()) {
+  return Number.isFinite(candle.t) && candle.t + timeframeMs[interval] <= now;
+}
+async function getCandles(interval, limit, closedOnly = false) {
   const requested = Math.min(Math.max(Math.round(limit), 60), 3e3);
   const cacheLimit = normalizedCandleLimit(requested);
   const key = `${interval}:${cacheLimit}`;
+  const take = (series) => {
+    const candles = closedOnly ? series.candles.filter((candle) => isCandleClosed(candle, interval)) : series.candles;
+    return { ...series, candles: candles.slice(-requested) };
+  };
   const hit = candleCache.get(key);
   if (hit && Date.now() - hit.at < CANDLE_TTL) {
-    return { ...hit.series, candles: hit.series.candles.slice(-requested) };
+    return take(hit.series);
   }
   const existing = candleInflight.get(key);
   if (existing) {
     const series = await existing;
-    return { ...series, candles: series.candles.slice(-requested) };
+    return take(series);
   }
   const load = (async () => {
     const [raw, quote] = await Promise.all([
@@ -2646,7 +2760,7 @@ async function getCandles(interval, limit) {
   candleInflight.set(key, load);
   try {
     const series = await load;
-    return { ...series, candles: series.candles.slice(-requested) };
+    return take(series);
   } finally {
     candleInflight.delete(key);
   }
@@ -2904,14 +3018,7 @@ async function getDirectAccount(credentials) {
     usdt: wallet
   };
 }
-async function getDirectPositions(credentials, symbol) {
-  const result = await send(
-    "GET",
-    "/api/v1/private/position/open_positions",
-    symbol ? { symbol: normalizeMexcSymbol(symbol) } : {},
-    void 0,
-    credentials
-  );
+function parseDirectPositions(result) {
   const parsed = z.array(z.record(z.string(), z.unknown())).safeParse(result);
   if (!parsed.success)
     throw new MEXCError(
@@ -2930,7 +3037,17 @@ async function getDirectPositions(credentials, symbol) {
       stopLoss: toNumber(row.stopLossPrice) || null,
       takeProfit: toNumber(row.takeProfitPrice) || null
     };
-  }).filter((row) => row.size > 0 && row.symbol in SYMBOLS);
+  }).filter((row) => row.size > 0);
+}
+async function getDirectPositions(credentials, symbol) {
+  const result = await send(
+    "GET",
+    "/api/v1/private/position/open_positions",
+    symbol ? { symbol: normalizeMexcSymbol(symbol) } : {},
+    void 0,
+    credentials
+  );
+  return parseDirectPositions(result);
 }
 async function placeDirectOrder(credentials, order) {
   const mexcSymbol = normalizeMexcSymbol(order.symbol);
@@ -2975,7 +3092,7 @@ async function placeDirectOrder(credentials, order) {
 import { createHash as createHash2, randomUUID } from "node:crypto";
 
 // server/direct/store.ts
-import { and as and2, desc as desc2, eq as eq2, isNull, lt, or } from "drizzle-orm";
+import { and as and2, desc as desc2, eq as eq2, inArray, isNull, lt, or, sql as sql2 } from "drizzle-orm";
 
 // server/direct/crypto.ts
 import {
@@ -3066,6 +3183,28 @@ var DirectStoreError = class extends Error {
     this.name = "DirectStoreError";
   }
 };
+function hasBlockingAutoConfig(configs, currentId) {
+  return configs.some(
+    (config) => config.id !== currentId && (config.state === "running" || config.needsReconciliation)
+  );
+}
+function ownsAutoConfigLease(config, token) {
+  return config?.leaseToken === token;
+}
+function validateReconciliationEvidence(input) {
+  if (input.outcome === "matched" && !input.exchangeOrderId?.trim()) {
+    throw new DirectStoreError(
+      "ID order MEXC wajib dicatat jika order ditemukan.",
+      "RECONCILIATION_EVIDENCE_REQUIRED"
+    );
+  }
+  if (input.outcome !== "matched" && input.exchangeOrderId) {
+    throw new DirectStoreError(
+      "ID order MEXC hanya boleh dicatat untuk hasil order ditemukan.",
+      "INVALID_RECONCILIATION_EVIDENCE"
+    );
+  }
+}
 async function requireDb() {
   const db = await getDb();
   if (!db) {
@@ -3155,17 +3294,117 @@ async function deleteExchangeAccount(userId, environment) {
 }
 async function upsertAutoConfig(values) {
   const db = await requireDb();
-  await db.insert(directAutoConfigs).values(values).onDuplicateKeyUpdate({
-    set: {
-      state: values.state ?? "stopped",
-      lastReason: values.lastReason ?? null,
-      lastError: null
+  await db.transaction(async (tx) => {
+    const accountRows = await tx.select({ id: exchangeAccounts.id }).from(exchangeAccounts).where(
+      and2(
+        eq2(exchangeAccounts.userId, values.userId),
+        eq2(exchangeAccounts.exchange, values.exchange ?? "mexc"),
+        eq2(exchangeAccounts.environment, values.environment)
+      )
+    ).limit(1).for("update");
+    if (!accountRows.length) {
+      throw new DirectStoreError(
+        "Akun exchange tidak lagi terhubung.",
+        "ACCOUNT_NOT_CONNECTED"
+      );
     }
+    const existingConfigs = await tx.select({
+      id: directAutoConfigs.id,
+      state: directAutoConfigs.state,
+      needsReconciliation: directAutoConfigs.needsReconciliation
+    }).from(directAutoConfigs).where(
+      and2(
+        eq2(directAutoConfigs.userId, values.userId),
+        eq2(directAutoConfigs.exchange, values.exchange ?? "mexc"),
+        eq2(directAutoConfigs.environment, values.environment)
+      )
+    ).for("update");
+    if (hasBlockingAutoConfig(existingConfigs, values.id)) {
+      throw new DirectStoreError(
+        "Hanya satu konfigurasi auto-trade boleh aktif per akun exchange. Hentikan dan rekonsiliasi konfigurasi lain terlebih dahulu.",
+        "OVERLAPPING_AUTOTRADE"
+      );
+    }
+    const rows = await tx.select().from(directAutoConfigs).where(eq2(directAutoConfigs.id, values.id)).limit(1).for("update");
+    const current = rows[0];
+    if (!current) {
+      await tx.insert(directAutoConfigs).values(values);
+      return;
+    }
+    if (current.leaseUntil !== null && current.leaseUntil > Date.now()) {
+      throw new DirectStoreError(
+        "Auto-trade sedang diproses; tunggu lease habis sebelum mengubah konfigurasi.",
+        "AUTO_CONFIG_BUSY"
+      );
+    }
+    if (current.needsReconciliation) {
+      throw new DirectStoreError(
+        "Order sebelumnya belum direkonsiliasi; selesaikan rekonsiliasi sebelum START.",
+        "RECONCILIATION_REQUIRED"
+      );
+    }
+    const unresolved = await tx.select({ id: directOrderLogs.id }).from(directOrderLogs).where(
+      and2(
+        eq2(directOrderLogs.configId, values.id),
+        inArray(directOrderLogs.status, ["pending", "unknown"])
+      )
+    ).limit(1);
+    if (unresolved.length) {
+      throw new DirectStoreError(
+        "Ada order yang belum dipastikan; selesaikan rekonsiliasi sebelum START.",
+        "RECONCILIATION_REQUIRED"
+      );
+    }
+    await tx.update(directAutoConfigs).set({
+      ...values,
+      lastProcessedBar: current.lastProcessedBar,
+      dayKey: current.dayKey,
+      dayStartEquity: current.dayStartEquity,
+      orderCount: current.orderCount,
+      lastOrderAt: current.lastOrderAt,
+      lastTickAt: current.lastTickAt,
+      needsReconciliation: false,
+      leaseToken: null,
+      leaseUntil: null,
+      lastError: null
+    }).where(eq2(directAutoConfigs.id, values.id));
   });
 }
-async function updateAutoConfig(id, patch) {
+async function stopAutoConfig(id, userId) {
   const db = await requireDb();
-  await db.update(directAutoConfigs).set(patch).where(eq2(directAutoConfigs.id, id));
+  return db.transaction(async (tx) => {
+    const rows = await tx.select().from(directAutoConfigs).where(eq2(directAutoConfigs.id, id)).limit(1).for("update");
+    const config = rows[0];
+    if (!config || config.userId !== userId) {
+      throw new DirectStoreError("Konfigurasi tidak ditemukan.", "NOT_FOUND");
+    }
+    const attempts = await tx.select({ id: directOrderLogs.id }).from(directOrderLogs).where(
+      and2(
+        eq2(directOrderLogs.configId, id),
+        inArray(directOrderLogs.status, ["pending", "unknown"])
+      )
+    ).limit(1);
+    const pendingSubmission = attempts.length > 0;
+    const unresolved = pendingSubmission || config.needsReconciliation;
+    await tx.update(directAutoConfigs).set({
+      state: "stopped",
+      needsReconciliation: unresolved,
+      lastReason: unresolved ? "STOP diterapkan untuk tick baru; order attempt yang sudah diotorisasi mungkin masih dikirim. Tunggu worker selesai dan rekonsiliasi." : "dihentikan oleh user"
+    }).where(eq2(directAutoConfigs.id, id));
+    return { ok: true, pendingSubmission };
+  });
+}
+async function updateClaimedAutoConfig(id, token, patch) {
+  const db = await requireDb();
+  const result = await db.update(directAutoConfigs).set(patch).where(
+    and2(
+      eq2(directAutoConfigs.id, id),
+      eq2(directAutoConfigs.state, "running"),
+      eq2(directAutoConfigs.leaseToken, token),
+      sql2`${directAutoConfigs.leaseUntil} > ${Date.now()}`
+    )
+  );
+  return Number(result.affectedRows ?? 0) === 1;
 }
 async function getAutoConfig(id) {
   const db = await requireDb();
@@ -3182,17 +3421,46 @@ async function listRunningAutoConfigs(limit = 25) {
 }
 async function claimAutoConfig(id, token, leaseUntil) {
   const db = await requireDb();
-  const result = await db.update(directAutoConfigs).set({ leaseToken: token, leaseUntil }).where(
-    and2(
-      eq2(directAutoConfigs.id, id),
-      eq2(directAutoConfigs.state, "running"),
-      or(
-        isNull(directAutoConfigs.leaseUntil),
-        lt(directAutoConfigs.leaseUntil, Date.now())
+  return db.transaction(async (tx) => {
+    const configRows = await tx.select({
+      userId: directAutoConfigs.userId,
+      exchange: directAutoConfigs.exchange,
+      environment: directAutoConfigs.environment
+    }).from(directAutoConfigs).where(eq2(directAutoConfigs.id, id)).limit(1);
+    const config = configRows[0];
+    if (!config) return false;
+    const accountRows = await tx.select({ id: exchangeAccounts.id }).from(exchangeAccounts).where(
+      and2(
+        eq2(exchangeAccounts.userId, config.userId),
+        eq2(exchangeAccounts.exchange, config.exchange),
+        eq2(exchangeAccounts.environment, config.environment)
       )
-    )
-  );
-  return Number(result.affectedRows ?? 0) === 1;
+    ).limit(1).for("update");
+    if (!accountRows.length) return false;
+    const accountConfigs = await tx.select({
+      id: directAutoConfigs.id,
+      state: directAutoConfigs.state,
+      needsReconciliation: directAutoConfigs.needsReconciliation
+    }).from(directAutoConfigs).where(
+      and2(
+        eq2(directAutoConfigs.userId, config.userId),
+        eq2(directAutoConfigs.exchange, config.exchange),
+        eq2(directAutoConfigs.environment, config.environment)
+      )
+    ).for("update");
+    if (hasBlockingAutoConfig(accountConfigs, id)) return false;
+    const result = await tx.update(directAutoConfigs).set({ leaseToken: token, leaseUntil }).where(
+      and2(
+        eq2(directAutoConfigs.id, id),
+        eq2(directAutoConfigs.state, "running"),
+        or(
+          isNull(directAutoConfigs.leaseUntil),
+          lt(directAutoConfigs.leaseUntil, Date.now())
+        )
+      )
+    );
+    return Number(result.affectedRows ?? 0) === 1;
+  });
 }
 async function releaseAutoConfig(id, token) {
   const db = await requireDb();
@@ -3200,9 +3468,187 @@ async function releaseAutoConfig(id, token) {
     and2(eq2(directAutoConfigs.id, id), eq2(directAutoConfigs.leaseToken, token))
   );
 }
-async function logDirectOrder(entry) {
+async function prepareAutoOrderAttempt(input) {
   const db = await requireDb();
-  await db.insert(directOrderLogs).values(entry);
+  return db.transaction(async (tx) => {
+    const rows = await tx.select().from(directAutoConfigs).where(eq2(directAutoConfigs.id, input.configId)).limit(1).for("update");
+    const config = rows[0];
+    if (!config || config.state !== "running" || config.leaseToken !== input.token || config.leaseUntil === null || config.leaseUntil <= Date.now()) {
+      throw new DirectStoreError(
+        "Otorisasi order kedaluwarsa atau auto-trade sudah dihentikan.",
+        "ORDER_NOT_AUTHORIZED"
+      );
+    }
+    if (config.needsReconciliation) {
+      throw new DirectStoreError(
+        "Order sebelumnya belum direkonsiliasi.",
+        "RECONCILIATION_REQUIRED"
+      );
+    }
+    const unresolved = await tx.select({ id: directOrderLogs.id }).from(directOrderLogs).where(
+      and2(
+        eq2(directOrderLogs.configId, input.configId),
+        inArray(directOrderLogs.status, ["pending", "unknown"])
+      )
+    ).limit(1);
+    if (unresolved.length) {
+      throw new DirectStoreError(
+        "Order sebelumnya belum dipastikan.",
+        "RECONCILIATION_REQUIRED"
+      );
+    }
+    if (config.lastProcessedBar !== null && input.barTime <= config.lastProcessedBar) {
+      throw new DirectStoreError(
+        "Bar signal sudah pernah diproses.",
+        "BAR_ALREADY_PROCESSED"
+      );
+    }
+    await tx.insert(directOrderLogs).values({
+      ...input.log,
+      orderLinkId: input.orderLinkId,
+      status: "pending",
+      message: "Order attempt tersimpan; menunggu respons exchange."
+    });
+    await tx.update(directAutoConfigs).set({
+      lastProcessedBar: input.barTime,
+      needsReconciliation: true,
+      lastReason: "order pending; rekonsiliasi diperlukan jika worker terputus",
+      leaseUntil: Date.now() + 18e4
+    }).where(
+      and2(
+        eq2(directAutoConfigs.id, input.configId),
+        eq2(directAutoConfigs.state, "running"),
+        eq2(directAutoConfigs.leaseToken, input.token)
+      )
+    );
+  });
+}
+async function completeAutoOrderAttempt(input) {
+  const db = await requireDb();
+  await db.transaction(async (tx) => {
+    const configRows = await tx.select({
+      id: directAutoConfigs.id,
+      leaseToken: directAutoConfigs.leaseToken
+    }).from(directAutoConfigs).where(eq2(directAutoConfigs.id, input.configId)).limit(1).for("update");
+    if (!ownsAutoConfigLease(configRows[0], input.token)) return;
+    const attemptRows = await tx.select({ id: directOrderLogs.id }).from(directOrderLogs).where(
+      and2(
+        eq2(directOrderLogs.orderLinkId, input.orderLinkId),
+        eq2(directOrderLogs.status, "pending")
+      )
+    ).limit(1).for("update");
+    if (!attemptRows.length) {
+      throw new DirectStoreError(
+        "Order attempt pending tidak ditemukan; rekonsiliasi manual diperlukan.",
+        "RECONCILIATION_REQUIRED"
+      );
+    }
+    await tx.update(directOrderLogs).set({
+      exchangeOrderId: input.exchangeOrderId,
+      status: "submitted",
+      message: "MEXC mengonfirmasi order diterima."
+    }).where(
+      and2(
+        eq2(directOrderLogs.orderLinkId, input.orderLinkId),
+        eq2(directOrderLogs.status, "pending")
+      )
+    );
+    if (configRows.length) {
+      await tx.update(directAutoConfigs).set({
+        needsReconciliation: false,
+        orderCount: sql2`${directAutoConfigs.orderCount} + 1`,
+        lastOrderAt: Date.now(),
+        lastReason: sql2`CASE WHEN ${directAutoConfigs.state} = 'running' THEN 'order dikonfirmasi MEXC' ELSE 'STOP diterapkan; attempt order selesai dan dikonfirmasi MEXC' END`
+      }).where(
+        and2(
+          eq2(directAutoConfigs.id, input.configId),
+          eq2(directAutoConfigs.leaseToken, input.token)
+        )
+      );
+    }
+  });
+}
+async function markAutoOrderAttemptUnknown(input) {
+  const db = await requireDb();
+  await db.transaction(async (tx) => {
+    const configRows = await tx.select({
+      id: directAutoConfigs.id,
+      leaseToken: directAutoConfigs.leaseToken
+    }).from(directAutoConfigs).where(eq2(directAutoConfigs.id, input.configId)).limit(1).for("update");
+    if (configRows[0]?.leaseToken !== input.token) return;
+    await tx.update(directOrderLogs).set({ status: "unknown", message: input.message.slice(0, 500) }).where(
+      and2(
+        eq2(directOrderLogs.orderLinkId, input.orderLinkId),
+        eq2(directOrderLogs.status, "pending")
+      )
+    );
+    if (configRows.length) {
+      await tx.update(directAutoConfigs).set({
+        state: "stopped",
+        needsReconciliation: true,
+        lastReason: "order belum dapat dipastikan; auto-trade dihentikan untuk rekonsiliasi",
+        lastError: input.message.slice(0, 500)
+      }).where(
+        and2(
+          eq2(directAutoConfigs.id, input.configId),
+          eq2(directAutoConfigs.leaseToken, input.token)
+        )
+      );
+    }
+  });
+}
+async function reconcileAutoOrders(input) {
+  validateReconciliationEvidence(input);
+  const db = await requireDb();
+  await db.transaction(async (tx) => {
+    const rows = await tx.select().from(directAutoConfigs).where(eq2(directAutoConfigs.id, input.configId)).limit(1).for("update");
+    const config = rows[0];
+    if (!config || config.userId !== input.userId) {
+      throw new DirectStoreError("Konfigurasi tidak ditemukan.", "NOT_FOUND");
+    }
+    if (config.state !== "stopped") {
+      throw new DirectStoreError(
+        "Hentikan auto-trade sebelum rekonsiliasi.",
+        "AUTO_CONFIG_RUNNING"
+      );
+    }
+    if (config.leaseUntil !== null && config.leaseUntil > Date.now()) {
+      throw new DirectStoreError(
+        "Worker masih memiliki lease aktif; tunggu sebelum rekonsiliasi.",
+        "AUTO_CONFIG_BUSY"
+      );
+    }
+    const attempts = await tx.select({ id: directOrderLogs.id }).from(directOrderLogs).where(
+      and2(
+        eq2(directOrderLogs.configId, input.configId),
+        inArray(directOrderLogs.status, ["pending", "unknown"])
+      )
+    ).limit(2).for("update");
+    if (attempts.length !== 1) {
+      throw new DirectStoreError(
+        "Rekonsiliasi harus mencocokkan tepat satu order attempt yang belum selesai.",
+        "RECONCILIATION_ATTEMPT_COUNT"
+      );
+    }
+    await tx.update(directOrderLogs).set({
+      status: "reconciled",
+      reconciliationOutcome: input.outcome,
+      ...input.exchangeOrderId ? { exchangeOrderId: input.exchangeOrderId } : {},
+      message: `Pengguna mengonfirmasi rekonsiliasi manual dengan MEXC: ${input.outcome}.`
+    }).where(
+      and2(
+        eq2(directOrderLogs.id, attempts[0].id),
+        eq2(directOrderLogs.configId, input.configId)
+      )
+    );
+    await tx.update(directAutoConfigs).set({
+      needsReconciliation: false,
+      lastReason: "rekonsiliasi manual dikonfirmasi; START memerlukan tindakan terpisah",
+      lastError: null,
+      leaseToken: null,
+      leaseUntil: null
+    }).where(eq2(directAutoConfigs.id, input.configId));
+  });
 }
 async function listDirectOrderLogs(userId, limit = 25) {
   const db = await requireDb();
@@ -3368,6 +3814,12 @@ async function getOrderLogs(userId) {
 }
 async function startAutoTrade(input) {
   assertLiveAllowed();
+  if (input.timeframe === "1m" && !(ENV.autoTradeWorkerEnabled && process.env.AUTO_TRADE_PERSISTENT_RUNTIME === "true")) {
+    throw new DirectTradeError(
+      "Timeframe 1m memerlukan persistent worker; scheduler GitHub berjalan minimal setiap 5 menit.",
+      "PERSISTENT_WORKER_REQUIRED"
+    );
+  }
   const account = await getExchangeAccount(input.userId, "live");
   credentialsOf(account);
   const symbol = normalizeMexcSymbol(input.symbol);
@@ -3382,7 +3834,10 @@ async function startAutoTrade(input) {
     timeframe: input.timeframe,
     strategy: input.strategy.strategy,
     params: JSON.stringify(input.strategy.params),
-    bars: Math.min(1e3, Math.max(60, input.strategy.bars)),
+    bars: Math.min(
+      1e3,
+      Math.max(60, input.candleLimit ?? input.strategy.bars)
+    ),
     balance: input.strategy.balance,
     spread: input.strategy.spread,
     commissionPerLot: input.strategy.commissionPerLot,
@@ -3396,18 +3851,7 @@ async function startAutoTrade(input) {
   return getAutoConfig(id);
 }
 async function stopAutoTrade(userId, id) {
-  const config = await getAutoConfig(id);
-  if (!config || config.userId !== userId) {
-    throw new DirectTradeError(
-      "Konfigurasi auto-trade tidak ditemukan.",
-      "NOT_FOUND"
-    );
-  }
-  await updateAutoConfig(id, {
-    state: "stopped",
-    lastReason: "dihentikan oleh user"
-  });
-  return { ok: true };
+  return stopAutoConfig(id, userId);
 }
 async function getAutoTradeStatus(userId) {
   return listAutoConfigs(userId);
@@ -3440,24 +3884,50 @@ function configToBacktest(config) {
   };
 }
 function signalQty(equity, riskPct, signal, instrument) {
-  const stopDistance = Math.abs(signal.ref - signal.stop);
+  const executableEntry = signal.side === "buy" ? instrument.ask : instrument.bid;
+  if (executableEntry === null || !Number.isFinite(executableEntry))
+    return null;
+  const stopDistance = Math.abs(executableEntry - signal.stop);
   if (!Number.isFinite(stopDistance) || stopDistance <= 0) return null;
   const riskCash = equity * riskPct / 100;
   if (!Number.isFinite(riskCash) || riskCash <= 0) return null;
-  const raw = riskCash / stopDistance;
-  const clamped = Math.min(instrument.maxQty, Math.max(instrument.minQty, raw));
-  const qty = roundToStep(clamped, instrument.qtyStep);
+  const raw = Math.min(instrument.maxQty, riskCash / stopDistance);
+  const qty = roundToStep(raw, instrument.qtyStep);
   if (!Number.isFinite(qty) || qty < instrument.minQty) return null;
+  if (qty * stopDistance > riskCash + 1e-9) return null;
   const price = instrument.ask ?? instrument.mark ?? 0;
   if (price > 0 && qty * price > ENV.directMaxNotionalUsdt) return null;
   return qty;
 }
-async function tickOne(config) {
+var TIMEFRAME_MS = {
+  "1m": 6e4,
+  "5m": 3e5,
+  "15m": 9e5,
+  "1h": 36e5
+};
+function filterClosedDirectCandles(candles, timeframe, now = Date.now()) {
+  const duration = TIMEFRAME_MS[timeframe];
+  return candles.filter((candle) => candle.t + duration <= now).sort((a, b) => a.t - b.t);
+}
+function isDirectCandleFresh(candleOpenTime, timeframe, now = Date.now()) {
+  const closedAt = candleOpenTime + TIMEFRAME_MS[timeframe];
+  return closedAt <= now && now - closedAt <= TIMEFRAME_MS[timeframe];
+}
+function makeAutoOrderLinkId(configId, barTime) {
+  const configHash = createHash2("sha256").update(configId).digest("hex").slice(0, 16);
+  return `xa_${configHash}_${barTime.toString(36)}`;
+}
+async function tickOne(config, leaseToken) {
   const patch = {
     lastTickAt: Date.now(),
     lastError: null
   };
   try {
+    if (config.needsReconciliation) {
+      patch.state = "stopped";
+      patch.lastReason = "order belum direkonsiliasi; auto-trade dihentikan";
+      return patch;
+    }
     if (!ENV.directLiveEnabled) {
       patch.lastReason = "Live direct dinonaktifkan server";
       return patch;
@@ -3465,17 +3935,20 @@ async function tickOne(config) {
     const account = await getExchangeAccount(config.userId, "live");
     const credentials = credentialsOf(account);
     const timeframe = config.timeframe;
-    const candles = await getDirectCandles(
-      config.symbol,
-      timeframe,
-      config.bars
+    const candles = filterClosedDirectCandles(
+      await getDirectCandles(config.symbol, timeframe, config.bars),
+      timeframe
     );
     if (candles.length < 5) {
       patch.lastReason = "belum cukup candle";
       return patch;
     }
-    const closed = candles.slice(0, -1);
+    const closed = candles;
     const barTime = closed[closed.length - 1].t;
+    if (!isDirectCandleFresh(barTime, timeframe)) {
+      patch.lastReason = "candle tertutup terlalu lama; signal dilewati";
+      return patch;
+    }
     if (config.lastProcessedBar !== null && barTime <= config.lastProcessedBar) {
       patch.lastReason = "menunggu candle tertutup berikutnya";
       return patch;
@@ -3506,7 +3979,7 @@ async function tickOne(config) {
     }
     const [balance, positions] = await Promise.all([
       getDirectAccount(credentials),
-      getDirectPositions(credentials, config.symbol)
+      getDirectPositions(credentials)
     ]);
     const dayKey = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
     let dayStartEquity = config.dayStartEquity;
@@ -3534,39 +4007,59 @@ async function tickOne(config) {
       stopLoss: signal.stop,
       takeProfit: signal.target
     });
-    const orderLinkId = `xauterm_auto_${config.id.slice(-18)}_${barTime}`.slice(
-      0,
-      36
-    );
-    const result = await placeDirectOrder(credentials, {
-      symbol: config.symbol,
-      side: signal.side,
-      qty: validated.qty,
-      stopLoss: signal.stop,
-      takeProfit: signal.target,
-      orderLinkId
-    });
-    patch.lastProcessedBar = barTime;
-    patch.orderCount = config.orderCount + 1;
-    patch.lastOrderAt = Date.now();
-    await logDirectOrder({
-      userId: config.userId,
+    const orderLinkId = makeAutoOrderLinkId(config.id, barTime);
+    await prepareAutoOrderAttempt({
       configId: config.id,
-      environment: config.environment,
-      symbol: config.symbol,
-      side: signal.side,
-      qty: validated.qty,
-      stopLoss: signal.stop,
-      takeProfit: signal.target,
-      exchangeOrderId: result.orderId,
-      status: "submitted",
-      message: "auto-trade"
+      token: leaseToken,
+      barTime,
+      orderLinkId,
+      log: {
+        userId: config.userId,
+        configId: config.id,
+        environment: config.environment,
+        symbol: config.symbol,
+        side: signal.side,
+        qty: validated.qty,
+        stopLoss: signal.stop,
+        takeProfit: signal.target,
+        exchangeOrderId: null,
+        createdAt: /* @__PURE__ */ new Date(),
+        message: null
+      }
     });
-    patch.lastReason = `order ${signal.side} ${qty} dikirim`;
+    try {
+      const result = await placeDirectOrder(credentials, {
+        symbol: config.symbol,
+        side: signal.side,
+        qty: validated.qty,
+        stopLoss: signal.stop,
+        takeProfit: signal.target,
+        orderLinkId
+      });
+      await completeAutoOrderAttempt({
+        configId: config.id,
+        token: leaseToken,
+        orderLinkId,
+        exchangeOrderId: result.orderId
+      });
+      patch.lastReason = `order ${signal.side} ${validated.qty} dikonfirmasi MEXC`;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "status order tidak diketahui";
+      await markAutoOrderAttemptUnknown({
+        configId: config.id,
+        token: leaseToken,
+        orderLinkId,
+        message
+      });
+      patch.state = "stopped";
+      patch.needsReconciliation = true;
+      patch.lastReason = "status order belum pasti; auto-trade dihentikan untuk rekonsiliasi";
+      patch.lastError = message.slice(0, 500);
+    }
     return patch;
   } catch (error) {
     patch.lastError = error instanceof Error ? error.message.slice(0, 500) : "auto-trade gagal";
-    patch.lastReason = "error; dicoba pada tick berikutnya";
+    patch.lastReason = "error; tidak ada pengiriman ulang order otomatis";
     return patch;
   }
 }
@@ -3597,8 +4090,16 @@ async function tickAutoTrade(options) {
       continue;
     }
     try {
-      const patch = await tickOne(config);
-      await updateAutoConfig(config.id, patch);
+      const freshConfig = await getAutoConfig(config.id);
+      if (!freshConfig) {
+        results.push({
+          id: config.id,
+          reason: "konfigurasi hilang setelah claim"
+        });
+        continue;
+      }
+      const patch = await tickOne(freshConfig, leaseToken);
+      await updateClaimedAutoConfig(config.id, leaseToken, patch);
       results.push({
         id: config.id,
         reason: typeof patch.lastReason === "string" ? patch.lastReason : void 0,
@@ -3609,6 +4110,15 @@ async function tickAutoTrade(options) {
     }
   }
   return { processed: results.length, results };
+}
+async function reconcileAutoTrade(input) {
+  await reconcileAutoOrders({
+    configId: input.id,
+    userId: input.userId,
+    outcome: input.outcome,
+    exchangeOrderId: input.exchangeOrderId
+  });
+  return { ok: true };
 }
 
 // server/routers.ts
@@ -3678,7 +4188,8 @@ function mapDirectError(error) {
 var appRouter = router({
   auth: router({
     me: publicProcedure.query((opts) => opts.ctx.user),
-    logout: publicProcedure.mutation(({ ctx }) => {
+    logout: protectedProcedure.mutation(async ({ ctx }) => {
+      await revokeUserSessions(ctx.user.openId);
       const cookieOptions = getSessionCookieOptions(ctx.req);
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
       return {
@@ -3697,11 +4208,16 @@ var appRouter = router({
     candles: publicProcedure.input(
       z2.object({
         interval: timeframeSchema.default("5m"),
-        limit: z2.number().int().min(60).max(3e3).default(240)
+        limit: z2.number().int().min(60).max(3e3).default(240),
+        closedOnly: z2.boolean().default(false)
       })
     ).query(async ({ input }) => {
       const interval = isTimeframe(input.interval) ? input.interval : "5m";
-      const series = await getCandles(interval, input.limit);
+      const series = await getCandles(
+        interval,
+        input.limit,
+        input.closedOnly
+      );
       return series;
     })
   }),
@@ -3775,6 +4291,25 @@ var appRouter = router({
     stopAuto: protectedProcedure.input(z2.object({ id: z2.string().min(1).max(80) })).mutation(async ({ ctx, input }) => {
       try {
         return await stopAutoTrade(ctx.user.openId, input.id);
+      } catch (error) {
+        mapDirectError(error);
+      }
+    }),
+    reconcileAuto: protectedProcedure.input(
+      z2.object({
+        id: z2.string().min(1).max(80),
+        outcome: z2.enum(["matched", "not_found", "rejected"]),
+        exchangeOrderId: z2.string().trim().min(1).max(64).optional(),
+        confirmed: z2.literal(true)
+      })
+    ).mutation(async ({ ctx, input }) => {
+      try {
+        return await reconcileAutoTrade({
+          userId: ctx.user.openId,
+          id: input.id,
+          outcome: input.outcome,
+          exchangeOrderId: input.exchangeOrderId
+        });
       } catch (error) {
         mapDirectError(error);
       }
@@ -3931,13 +4466,38 @@ function installSecurityMiddleware(app) {
   app.use(protectMutationOrigin);
 }
 
+// server/_core/health.ts
+function registerHealthRoutes(app) {
+  app.get("/api/health", (_req, res) => {
+    res.json({ status: "ok" });
+  });
+  app.get("/api/ready", async (_req, res) => {
+    const configIssues = productionConfigIssues();
+    if (configIssues.length > 0) {
+      res.status(503).json({ status: "not_ready", reason: "configuration" });
+      return;
+    }
+    try {
+      const databaseReady = await checkDatabase();
+      if (!databaseReady) {
+        res.status(503).json({ status: "not_ready", reason: "database" });
+        return;
+      }
+      res.json({ status: "ready" });
+    } catch {
+      res.status(503).json({ status: "not_ready", reason: "database" });
+    }
+  });
+}
+
 // server/_core/apiApp.ts
 async function createApiApp() {
+  assertProductionConfig();
   const app = express();
   installSecurityMiddleware(app);
   app.use(express.json({ limit: "2mb" }));
   app.use(express.urlencoded({ limit: "128kb", extended: true }));
-  app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
+  registerHealthRoutes(app);
   app.get("/api/platform/config.js", (_req, res) => {
     res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
   });

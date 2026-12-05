@@ -20,7 +20,7 @@ Tidak ada login broker Valetax, MT4, MT5, cTrader, atau Bybit di jalur produk ak
 3. Buat API key MEXC dengan izin **Read + Trade** saja. Matikan **Withdraw** dan gunakan IP binding jika deployment memiliki IP egress yang stabil.
 4. Buka **Auto-trade (Live)**, lalu masukkan API key dan secret. Server memvalidasi credential sebelum menyimpannya dan mengenkripsi secret dengan AES-256-GCM.
 5. Pastikan balance, quote, kontrak `XAUT_USDT`, posisi, dan riwayat order dapat direkonsiliasi pada akun MEXC.
-6. Tekan START dengan batas risk, daily loss, max positions, dan spread. Scheduler memanggil tick pada runtime persisten atau workflow terjadwal; STOP tersedia kapan saja.
+6. Tekan START dengan batas risk, daily loss, max positions, dan spread. Hanya satu konfigurasi auto-trade dapat berjalan per akun MEXC; batas max positions menghitung semua posisi terbuka yang dibaca dari akun. Scheduler memanggil tick pada runtime persisten atau workflow terjadwal.
 7. Live hanya aktif jika `DIRECT_LIVE_ENABLED=true` dipasang secara sadar di environment server, bukan dari browser.
 
 ## Arsitektur
@@ -39,7 +39,7 @@ MEXC Futures REST API
         └── create market order, reduce-only close, SL/TP
 ```
 
-Browser tidak pernah memanggil MEXC langsung dan tidak menerima kembali secret setelah disimpan. Request private menggunakan header MEXC `ApiKey`, `Request-Time`, `Signature`, dan `Recv-Window`. HTTP 5xx atau timeout pada order diperlakukan sebagai status tidak pasti; aplikasi tidak melakukan retry buta yang dapat menggandakan posisi. Rekonsiliasi posisi dan riwayat order harus dilakukan sebelum pengiriman ulang manual.
+Browser tidak pernah memanggil MEXC langsung dan tidak menerima kembali secret setelah disimpan. Request private menggunakan header MEXC `ApiKey`, `Request-Time`, `Signature`, dan `Recv-Window`. Sebelum request order, aplikasi menyimpan attempt dan cursor bar secara durable. Timeout, putus jaringan, atau hasil yang tidak dapat dipastikan akan menghentikan konfigurasi dan memblokir order berikutnya. Cocokkan `orderLinkId`/waktu order, posisi, dan riwayat order langsung di MEXC. Rekonsiliasi meminta operator memilih order ditemukan (wajib mencatat exchange order ID), tidak ditemukan, atau ditolak; pilihan dan ID dicatat pada audit log. Proses ini tidak menanyakan MEXC dan tidak mengirim ulang order. STOP mencegah tick baru, tetapi tidak dapat membatalkan secara atomik attempt yang sudah mendapat otorisasi durable; UI menandai kemungkinan submit yang tertunda. Tunggu worker selesai dan periksa MEXC sebelum memilih hasil rekonsiliasi.
 
 ## Environment server
 
@@ -59,7 +59,9 @@ AUTO_TRADE_POLL_MS=15000
 AUTOMATION_SECRET=secret-scheduler-yang-panjang
 ```
 
-`EXCHANGE_ENCRYPTION_KEY` wajib berupa key 32 byte yang di-encode Base64. `DIRECT_LIVE_ENABLED=false` adalah default yang aman. `AUTO_TRADE_PERSISTENT_RUNTIME=true` hanya dipakai pada proses server yang memang dapat berjalan terus. Untuk serverless, gunakan endpoint tick terautentikasi melalui scheduler eksternal sesuai konfigurasi aplikasi; jangan menaruh API secret MEXC pada workflow.
+Untuk production, `MANUS_PROJECT_ID`, `MANUS_OAUTH_API_URL` (HTTPS), `DATABASE_URL` (MySQL), dan `MANUS_JWT_SECRET` (minimal 32 byte) wajib tersedia. `EXCHANGE_ENCRYPTION_KEY` wajib berupa key 32 byte yang di-encode Base64 sebelum menyimpan akun exchange. `DIRECT_LIVE_ENABLED=false` adalah default yang aman. Jika Live diaktifkan, `AUTOMATION_SECRET` minimal 32 byte juga wajib. `AUTO_TRADE_WORKER_ENABLED=true` hanya valid bersama `AUTO_TRADE_PERSISTENT_RUNTIME=true` pada satu runtime persisten. Session aplikasi berlaku 12 jam; logout menaikkan versi sesi server sehingga cookie/token yang disalin ikut dicabut. Migrasi pertama juga mencabut token lama yang sebelumnya dapat berlaku sampai satu tahun, sehingga pengguna perlu login ulang setelah rollout.
+
+`/api/health` hanya memeriksa liveness. `/api/ready` memeriksa konfigurasi, koneksi MySQL, dan kolom keselamatan dari migrasi produksi. Entry point Node dan Vercel menolak konfigurasi production yang tidak lengkap. Jalur auto-trade GitHub Actions dijadwalkan setiap 5 menit dan bisa terlambat; timeframe 1m ditolak kecuali persistent worker aktif. Worker juga menolak claim bila menemukan konfigurasi akun lain yang masih running atau perlu rekonsiliasi. Jangan menjalankan worker yang sama pada beberapa server tanpa memastikan lease dan deployment sudah diuji.
 
 ## Menjalankan lokal
 
@@ -80,13 +82,13 @@ pnpm build
 git diff --check
 ```
 
-Schema dan migration database dikelola pada repository terpisah. Pastikan schema runtime dan migration source-of-truth kompatibel sebelum deployment baru. Jangan menjalankan migration produksi tanpa backup dan rencana rollback.
+`drizzle/schema.ts` dan migrasi bernomor `drizzle/*.sql` di repository aplikasi ini adalah sumber schema runtime/migration yang dipakai `drizzle.config.ts`; repository `rzzroza/xauterminal-database` dapat tetap dipakai untuk infrastruktur database, tetapi jangan mengandalkan perubahan schema di sana tanpa membandingkannya dengan file ini. Sebelum rilis, ambil backup database, tinjau SQL, jalankan migrasi (`0005_production_safety` dan `0006` untuk outcome rekonsiliasi) terhadap database target dari runner terkontrol **sebelum** kode aplikasi baru, lalu cek `/api/ready` dan smoke test sebelum membuka traffic. Hindari `pnpm db:push` untuk produksi. Migrasi produksi-safety menambah versi sesi, status rekonsiliasi, order link, dan outcome rekonsiliasi; migrasi sesi juga mencabut token lama sehingga pengguna perlu login ulang. Simpan backup tervalidasi dan siapkan rencana restore atau forward-fix yang disetujui DBA; jangan menghapus kolom atau mengembalikan data secara otomatis.
 
 ## Batasan dan checklist produksi
 
 MEXC Futures API permission, KYC, regional availability, kontrak, leverage, position mode, rate limit, dan IP binding dapat berbeda menurut akun. Adapter menggunakan one-way position mode untuk reduce-only close; konfigurasi akun harus sesuai sebelum Live. Contract detail MEXC menjadi sumber precision dan batas volume; jangan menebak step quantity atau price.
 
-Sebelum Live, verifikasi secara manual bahwa API key tidak memiliki Withdraw, IP binding benar, `XAUT_USDT` aktif, balance dan posisi yang dibaca website sama dengan MEXC, order Live menerima SL/TP yang diharapkan, close tidak membuka posisi berlawanan, timeout tidak membuat duplicate order, scheduler tidak menjalankan tick ganda, dan kill switch menghentikan konfigurasi running. Live harus tetap dianggap belum tervalidasi jika belum ada uji dengan akun MEXC yang aman.
+Sebelum Live, verifikasi secara manual bahwa API key tidak memiliki Withdraw, IP binding benar, `XAUT_USDT` aktif, balance dan posisi yang dibaca website sama dengan MEXC, order menerima SL/TP yang diharapkan, close tidak membuka posisi berlawanan, timeout tidak membuat duplicate order, scheduler tidak menjalankan tick ganda, STOP mencegah tick baru dan menampilkan attempt yang masih in-flight, serta operator dapat mencatat hasil rekonsiliasi dengan benar. Uji juga nilai contract size/multiplier dan perhitungan stop-loss MEXC: sizing saat ini memakai asumsi unit quantity terhadap perubahan harga, sehingga auto-trade Live belum boleh diaktifkan sampai nilai kontrak, fee, slippage, fill, dan perilaku order-link divalidasi dengan dokumentasi/akun aman. `DIRECT_LIVE_ENABLED` harus tetap `false` selama verifikasi tersebut belum selesai.
 
 ## Struktur penting
 

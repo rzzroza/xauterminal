@@ -1,0 +1,1 @@
+ALTER TABLE `direct_order_logs` ADD `reconciliationOutcome` enum('matched','not_found','rejected');

@@ -28,19 +28,5 @@ jobs:
             echo 'Generated Vercel bundle still contains a manual order endpoint' >&2
             exit 1
           fi
-      - name: Start application for engine checks
-        env:
-          NODE_ENV: development
-          PORT: 3000
-        run: |
-          pnpm dev > /tmp/xauterminal.log 2>&1 &
-          for i in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:3000/api/trpc/market.candles?input=%7B%22json%22:%7B%22interval%22:%221m%22,%22limit%22:60%7D%7D >/dev/null; then
-              break
-            fi
-            sleep 1
-          done
       - run: pnpm exec tsx scripts/check-engine.ts
-      - if: always()
-        run: cat /tmp/xauterminal.log || true
       - run: git diff --check

@@ -2,9 +2,10 @@ import "dotenv/config";
 import { createServer } from "http";
 import { createApp } from "./index";
 import { tickAutoTrade } from "../direct/service";
-import { ENV } from "./env";
+import { assertProductionConfig, ENV } from "./env";
 
 async function startServer() {
+  assertProductionConfig();
   const server = createServer();
   const app = await createApp(server);
   server.on("request", app);

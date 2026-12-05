@@ -23,6 +23,7 @@ const TF: { value: Timeframe; label: string }[] = [
 const th = "label whitespace-nowrap px-3 py-2 text-left font-normal";
 const td = "num whitespace-nowrap px-3 py-2 text-[11px]";
 const HANDOFF_KEY = "xauterm.autotrade.config";
+type ReconciliationOutcome = "matched" | "not_found" | "rejected";
 
 function isStrategy(value: unknown): value is StrategyId {
   return isStrategyId(value);
@@ -73,6 +74,12 @@ export default function DirectTrading() {
   const [riskPct, setRiskPct] = useState("0.5");
   const [dailyLossPct, setDailyLossPct] = useState("3");
   const [maxPositions, setMaxPositions] = useState("1");
+  const [reconciliationOutcome, setReconciliationOutcome] = useState<
+    Record<string, "" | ReconciliationOutcome>
+  >({});
+  const [reconciliationOrderId, setReconciliationOrderId] = useState<
+    Record<string, string>
+  >({});
 
   useEffect(() => {
     const saved = readHandoff();
@@ -134,8 +141,31 @@ export default function DirectTrading() {
       toast.error("Auto-trade tidak dimulai", { description: error.message }),
   });
   const stopAuto = trpc.direct.stopAuto.useMutation({
-    onSuccess: () => void autoStatus.refetch(),
+    onSuccess: result => {
+      if (result.pendingSubmission) {
+        toast.info(
+          "Tick baru dihentikan; attempt order masih perlu dituntaskan",
+          {
+            description:
+              "Order yang sudah diotorisasi mungkin masih dikirim. Periksa status worker dan riwayat MEXC sebelum rekonsiliasi.",
+          }
+        );
+      } else {
+        toast.success("Auto-trade dihentikan");
+      }
+      void autoStatus.refetch();
+    },
     onError: error => toast.error("Gagal stop", { description: error.message }),
+  });
+  const reconcileAuto = trpc.direct.reconcileAuto.useMutation({
+    onSuccess: () => {
+      toast.success(
+        "Rekonsiliasi dicatat; START tetap memerlukan tindakan terpisah"
+      );
+      void autoStatus.refetch();
+    },
+    onError: error =>
+      toast.error("Rekonsiliasi gagal", { description: error.message }),
   });
 
   const instruments = market.data ?? [];
@@ -368,7 +398,7 @@ export default function DirectTrading() {
                   <th className={th}>Side</th>
                   <th className={`${th} hidden sm:table-cell`}>Qty</th>
                   <th className={th}>Status</th>
-                  <th className={`${th} hidden sm:table-cell`}>Order ID</th>
+                  <th className={th}>MEXC / Link ID</th>
                 </tr>
               </thead>
               <tbody>
@@ -387,8 +417,8 @@ export default function DirectTrading() {
                     <td className={td}>{log.side}</td>
                     <td className={`${td} hidden sm:table-cell`}>{log.qty}</td>
                     <td className={td}>{log.status}</td>
-                    <td className={`${td} hidden sm:table-cell`}>
-                      {log.exchangeOrderId ?? "—"}
+                    <td className={td}>
+                      {log.exchangeOrderId ?? log.orderLinkId ?? "—"}
                     </td>
                   </tr>
                 ))}
@@ -596,6 +626,32 @@ export default function DirectTrading() {
                     {config.lastError ?? config.lastReason ?? "menunggu tick"} ·
                     order {config.orderCount}
                   </div>
+                  {config.needsReconciliation && (
+                    <div
+                      role="alert"
+                      className="mt-2 border border-[var(--amber)] p-2 text-[10px] leading-relaxed"
+                    >
+                      STOP mencegah tick baru, tetapi attempt yang sudah
+                      diotorisasi mungkin masih dikirim. Tunggu worker selesai,
+                      lalu cocokkan ID korelasi di bawah dengan riwayat MEXC.
+                      Rekonsiliasi ini dicatat manual dan tidak mengecek bursa.
+                      {(logs.data ?? [])
+                        .filter(
+                          log =>
+                            log.configId === config.id &&
+                            (log.status === "pending" ||
+                              log.status === "unknown")
+                        )
+                        .map(log => (
+                          <div
+                            key={log.id}
+                            className="mt-1 break-all font-mono"
+                          >
+                            ID korelasi: {log.orderLinkId ?? "tidak tersedia"}
+                          </div>
+                        ))}
+                    </div>
+                  )}
                   <div className="mt-1.5">
                     <button
                       type="button"
@@ -607,6 +663,93 @@ export default function DirectTrading() {
                     >
                       STOP auto-trade
                     </button>
+                    {config.needsReconciliation &&
+                      config.state === "stopped" && (
+                        <div className="mt-2 space-y-2">
+                          <label className="block">
+                            <span className="label mb-1 block">
+                              Hasil pencocokan manual
+                            </span>
+                            <select
+                              className="field w-full"
+                              value={reconciliationOutcome[config.id] ?? ""}
+                              onChange={event =>
+                                setReconciliationOutcome(current => ({
+                                  ...current,
+                                  [config.id]: event.target.value as
+                                    | ReconciliationOutcome
+                                    | "",
+                                }))
+                              }
+                            >
+                              <option value="">Pilih hasil…</option>
+                              <option value="matched">
+                                Order ditemukan dan cocok
+                              </option>
+                              <option value="not_found">
+                                Tidak ditemukan setelah pemeriksaan
+                              </option>
+                              <option value="rejected">
+                                Exchange menolak order
+                              </option>
+                            </select>
+                          </label>
+                          {reconciliationOutcome[config.id] === "matched" && (
+                            <label className="block">
+                              <span className="label mb-1 block">
+                                Exchange order ID dari MEXC (wajib)
+                              </span>
+                              <input
+                                className="field w-full"
+                                value={reconciliationOrderId[config.id] ?? ""}
+                                onChange={event =>
+                                  setReconciliationOrderId(current => ({
+                                    ...current,
+                                    [config.id]: event.target.value,
+                                  }))
+                                }
+                                autoComplete="off"
+                              />
+                            </label>
+                          )}
+                          <button
+                            type="button"
+                            className="btn-ghost py-1 text-[10px] disabled:opacity-40"
+                            disabled={
+                              reconcileAuto.isPending ||
+                              (config.leaseUntil !== null &&
+                                config.leaseUntil > Date.now()) ||
+                              !reconciliationOutcome[config.id] ||
+                              (reconciliationOutcome[config.id] === "matched" &&
+                                !reconciliationOrderId[config.id]?.trim())
+                            }
+                            onClick={() => {
+                              const outcome = reconciliationOutcome[config.id];
+                              if (!outcome) return;
+                              const confirmed = window.confirm(
+                                `Saya telah memeriksa riwayat MEXC dan mengonfirmasi hasil: ${outcome}. Catat keputusan manual ini? Ini tidak mengecek MEXC otomatis.`
+                              );
+                              if (confirmed) {
+                                reconcileAuto.mutate({
+                                  id: config.id,
+                                  outcome,
+                                  ...(outcome === "matched"
+                                    ? {
+                                        exchangeOrderId:
+                                          reconciliationOrderId[
+                                            config.id
+                                          ]!.trim(),
+                                      }
+                                    : {}),
+                                  confirmed: true,
+                                });
+                              }
+                            }}
+                          >
+                            Catat rekonsiliasi manual
+                          </button>
+                        </div>
+                      )}
                   </div>
                 </div>
               ))}
