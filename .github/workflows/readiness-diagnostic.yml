@@ -1,0 +1,35 @@
+name: Readiness diagnostic (GET only)
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check readiness without trading
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$APP_URL" ]]; then
+            echo "APP_URL secret is missing" >&2
+            exit 1
+          fi
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+          http_status="$(curl --silent --show-error --max-time 30 \
+            --output "$response_file" --write-out '%{http_code}' \
+            "${APP_URL%/}/api/ready")"
+          reason="$(jq -r '.reason // .status // "unknown"' "$response_file" 2>/dev/null || echo unknown)"
+          case "$reason" in
+            ready|not_ready|configuration|database) ;;
+            *) reason=unknown ;;
+          esac
+          echo "Readiness HTTP status: $http_status"
+          echo "Readiness reason: $reason"
+          [[ "$http_status" == "200" ]]
