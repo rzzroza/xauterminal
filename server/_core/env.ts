@@ -82,15 +82,19 @@ export function productionConfigIssues(env: NodeJS.ProcessEnv = process.env) {
       "AUTO_TRADE_WORKER_ENABLED requires AUTO_TRADE_PERSISTENT_RUNTIME=true"
     );
   }
+  if (
+    !env.AUTOMATION_SECRET ||
+    Buffer.byteLength(env.AUTOMATION_SECRET) < 32
+  ) {
+    issues.push(
+      "AUTOMATION_SECRET must contain at least 32 bytes for the scheduler endpoint"
+    );
+  }
   if (env.DIRECT_LIVE_ENABLED === "true") {
     const key = env.EXCHANGE_ENCRYPTION_KEY ?? "";
     if (Buffer.from(key, "base64").length !== 32)
       issues.push(
         "EXCHANGE_ENCRYPTION_KEY must be a Base64-encoded 32-byte key"
-      );
-    if (!env.AUTOMATION_SECRET || Buffer.byteLength(env.AUTOMATION_SECRET) < 32)
-      issues.push(
-        "AUTOMATION_SECRET must contain at least 32 bytes when Live is enabled"
       );
   }
   return issues;

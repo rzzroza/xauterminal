@@ -92,15 +92,28 @@ export async function checkDatabase() {
     sql`select reconciliationOutcome from direct_order_logs limit 0`
   );
   const indexResult = (await db.execute(sql`
-    select count(*) as indexCount
+    select
+      count(*) as columnCount,
+      sum(column_name = 'orderLinkId') as orderLinkColumnCount,
+      max(non_unique) as nonUnique
     from information_schema.statistics
     where table_schema = database()
       and table_name = 'direct_order_logs'
       and index_name = 'direct_order_logs_order_link_idx'
-      and column_name = 'orderLinkId'
-      and non_unique = 0
-  `)) as unknown as [Array<{ indexCount: number | string }>, unknown];
-  if (Number(indexResult[0]?.[0]?.indexCount ?? 0) !== 1) {
+  `)) as unknown as [
+    Array<{
+      columnCount: number | string;
+      orderLinkColumnCount: number | string | null;
+      nonUnique: number | string | null;
+    }>,
+    unknown,
+  ];
+  const orderLinkIndex = indexResult[0]?.[0];
+  if (
+    Number(orderLinkIndex?.columnCount ?? 0) !== 1 ||
+    Number(orderLinkIndex?.orderLinkColumnCount ?? 0) !== 1 ||
+    Number(orderLinkIndex?.nonUnique ?? 1) !== 0
+  ) {
     throw new Error("Required unique order-link index is missing.");
   }
   return true;

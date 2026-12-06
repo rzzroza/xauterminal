@@ -7,6 +7,7 @@ const validProductionEnv: NodeJS.ProcessEnv = {
   MANUS_OAUTH_API_URL: "https://oauth.example.test",
   DATABASE_URL: "mysql://user:pass@db.example.test:3306/xauterminal",
   MANUS_JWT_SECRET: "j".repeat(40),
+  AUTOMATION_SECRET: "a".repeat(40),
 };
 
 describe("productionConfigIssues", () => {
@@ -32,7 +33,18 @@ describe("productionConfigIssues", () => {
     );
   });
 
-  it("requires persistent runtime pairing and valid live secrets only when enabled", () => {
+  it("requires the scheduler secret even when live trading is disabled", () => {
+    const issues = productionConfigIssues({
+      ...validProductionEnv,
+      AUTOMATION_SECRET: "",
+      DIRECT_LIVE_ENABLED: "false",
+    });
+    expect(issues).toEqual(
+      expect.arrayContaining([expect.stringContaining("AUTOMATION_SECRET")])
+    );
+  });
+
+  it("requires persistent runtime pairing and valid live encryption key only when enabled", () => {
     const issues = productionConfigIssues({
       ...validProductionEnv,
       AUTO_TRADE_WORKER_ENABLED: "true",

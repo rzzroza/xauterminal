@@ -398,12 +398,27 @@ export function makeAutoOrderLinkId(configId: string, barTime: number) {
   return `xa_${configHash}_${barTime.toString(36)}`;
 }
 
+export function isSupportedDirectEnvironment(
+  environment: unknown
+): environment is DirectEnvironment {
+  return environment === "live";
+}
+
 async function tickOne(config: DirectAutoConfig, leaseToken: string) {
   const patch: Partial<typeof directAutoConfigs.$inferInsert> = {
     lastTickAt: Date.now(),
     lastError: null,
   };
   try {
+    if (
+      !isSupportedDirectEnvironment(
+        (config as { environment: unknown }).environment
+      )
+    ) {
+      patch.state = "stopped";
+      patch.lastReason = "environment non-Live tidak didukung; auto-trade dihentikan";
+      return patch;
+    }
     if (config.needsReconciliation) {
       patch.state = "stopped";
       patch.lastReason = "order belum direkonsiliasi; auto-trade dihentikan";

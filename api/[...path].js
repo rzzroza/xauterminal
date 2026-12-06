@@ -104,7 +104,7 @@ var exchangeAccounts = mysqlTable(
     id: int("id").autoincrement().primaryKey(),
     userId: varchar("userId", { length: 64 }).notNull(),
     exchange: varchar("exchange", { length: 32 }).notNull().default("mexc"),
-    environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
+    environment: mysqlEnum("environment", ["live"]).notNull(),
     label: varchar("label", { length: 96 }).notNull(),
     apiKeySealed: text("apiKeySealed").notNull(),
     apiSecretSealed: text("apiSecretSealed").notNull(),
@@ -126,7 +126,7 @@ var directAutoConfigs = mysqlTable(
     id: varchar("id", { length: 80 }).primaryKey(),
     userId: varchar("userId", { length: 64 }).notNull(),
     exchange: varchar("exchange", { length: 32 }).notNull().default("mexc"),
-    environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
+    environment: mysqlEnum("environment", ["live"]).notNull(),
     symbol: varchar("symbol", { length: 32 }).notNull(),
     timeframe: varchar("timeframe", { length: 8 }).notNull(),
     strategy: varchar("strategy", { length: 32 }).notNull(),
@@ -166,7 +166,7 @@ var directOrderLogs = mysqlTable(
     id: int("id").autoincrement().primaryKey(),
     userId: varchar("userId", { length: 64 }).notNull(),
     configId: varchar("configId", { length: 80 }),
-    environment: mysqlEnum("environment", ["demo", "live"]).notNull(),
+    environment: mysqlEnum("environment", ["live"]).notNull(),
     symbol: varchar("symbol", { length: 32 }).notNull(),
     side: varchar("side", { length: 8 }).notNull(),
     qty: double("qty").notNull(),
@@ -268,15 +268,16 @@ function productionConfigIssues(env = process.env) {
       "AUTO_TRADE_WORKER_ENABLED requires AUTO_TRADE_PERSISTENT_RUNTIME=true"
     );
   }
+  if (!env.AUTOMATION_SECRET || Buffer.byteLength(env.AUTOMATION_SECRET) < 32) {
+    issues.push(
+      "AUTOMATION_SECRET must contain at least 32 bytes for the scheduler endpoint"
+    );
+  }
   if (env.DIRECT_LIVE_ENABLED === "true") {
     const key = env.EXCHANGE_ENCRYPTION_KEY ?? "";
     if (Buffer.from(key, "base64").length !== 32)
       issues.push(
         "EXCHANGE_ENCRYPTION_KEY must be a Base64-encoded 32-byte key"
-      );
-    if (!env.AUTOMATION_SECRET || Buffer.byteLength(env.AUTOMATION_SECRET) < 32)
-      issues.push(
-        "AUTOMATION_SECRET must contain at least 32 bytes when Live is enabled"
       );
   }
   return issues;
@@ -350,15 +351,17 @@ async function checkDatabase() {
     sql`select reconciliationOutcome from direct_order_logs limit 0`
   );
   const indexResult = await db.execute(sql`
-    select count(*) as indexCount
+    select
+      count(*) as columnCount,
+      sum(column_name = 'orderLinkId') as orderLinkColumnCount,
+      max(non_unique) as nonUnique
     from information_schema.statistics
     where table_schema = database()
       and table_name = 'direct_order_logs'
       and index_name = 'direct_order_logs_order_link_idx'
-      and column_name = 'orderLinkId'
-      and non_unique = 0
   `);
-  if (Number(indexResult[0]?.[0]?.indexCount ?? 0) !== 1) {
+  const orderLinkIndex = indexResult[0]?.[0];
+  if (Number(orderLinkIndex?.columnCount ?? 0) !== 1 || Number(orderLinkIndex?.orderLinkColumnCount ?? 0) !== 1 || Number(orderLinkIndex?.nonUnique ?? 1) !== 0) {
     throw new Error("Required unique order-link index is missing.");
   }
   return true;
@@ -3417,7 +3420,12 @@ async function listAutoConfigs(userId) {
 }
 async function listRunningAutoConfigs(limit = 25) {
   const db = await requireDb();
-  return db.select().from(directAutoConfigs).where(eq2(directAutoConfigs.state, "running")).orderBy(directAutoConfigs.updatedAt).limit(limit);
+  return db.select().from(directAutoConfigs).where(
+    and2(
+      eq2(directAutoConfigs.state, "running"),
+      eq2(directAutoConfigs.environment, "live")
+    )
+  ).orderBy(directAutoConfigs.updatedAt).limit(limit);
 }
 async function claimAutoConfig(id, token, leaseUntil) {
   const db = await requireDb();
@@ -3917,12 +3925,22 @@ function makeAutoOrderLinkId(configId, barTime) {
   const configHash = createHash2("sha256").update(configId).digest("hex").slice(0, 16);
   return `xa_${configHash}_${barTime.toString(36)}`;
 }
+function isSupportedDirectEnvironment(environment) {
+  return environment === "live";
+}
 async function tickOne(config, leaseToken) {
   const patch = {
     lastTickAt: Date.now(),
     lastError: null
   };
   try {
+    if (!isSupportedDirectEnvironment(
+      config.environment
+    )) {
+      patch.state = "stopped";
+      patch.lastReason = "environment non-Live tidak didukung; auto-trade dihentikan";
+      return patch;
+    }
     if (config.needsReconciliation) {
       patch.state = "stopped";
       patch.lastReason = "order belum direkonsiliasi; auto-trade dihentikan";
@@ -4474,6 +4492,7 @@ function registerHealthRoutes(app) {
   app.get("/api/ready", async (_req, res) => {
     const configIssues = productionConfigIssues();
     if (configIssues.length > 0) {
+      console.error("[Readiness] Production configuration invalid:", configIssues);
       res.status(503).json({ status: "not_ready", reason: "configuration" });
       return;
     }
@@ -4484,7 +4503,12 @@ function registerHealthRoutes(app) {
         return;
       }
       res.json({ status: "ready" });
-    } catch {
+    } catch (error) {
+      const code = error?.code;
+      console.error(
+        "[Readiness] Database probe failed:",
+        typeof code === "string" ? code : "unknown"
+      );
       res.status(503).json({ status: "not_ready", reason: "database" });
     }
   });
