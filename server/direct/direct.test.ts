@@ -17,6 +17,7 @@ import {
   DirectTradeError,
   filterClosedDirectCandles,
   isDirectCandleFresh,
+  isSupportedDirectEnvironment,
   makeAutoOrderLinkId,
   signalQty,
   validateOrderShape,
@@ -93,6 +94,12 @@ describe("mexc adapter", () => {
 });
 
 describe("direct order validation", () => {
+  it("fails closed for persisted non-live environment values", () => {
+    expect(isSupportedDirectEnvironment("live")).toBe(true);
+    expect(isSupportedDirectEnvironment("demo")).toBe(false);
+    expect(isSupportedDirectEnvironment(undefined)).toBe(false);
+  });
+
   it("accepts a valid buy with stop and target on the correct sides", () => {
     expect(
       validateOrderShape(instrument, {
