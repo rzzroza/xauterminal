@@ -20,6 +20,7 @@ afterEach(async () => {
   server = undefined;
   vi.unstubAllEnvs();
   vi.mocked(checkDatabase).mockReset();
+  vi.restoreAllMocks();
 });
 
 async function get(path: string) {
@@ -55,5 +56,60 @@ describe("health routes", () => {
       status: "not_ready",
       reason: "database",
     });
+  });
+
+  it("returns configuration 503 before querying the database when production config is incomplete", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("MANUS_PROJECT_ID", "");
+    vi.stubEnv("MANUS_OAUTH_API_URL", "");
+    vi.stubEnv("DATABASE_URL", "");
+    vi.stubEnv("MANUS_JWT_SECRET", "");
+    vi.stubEnv("AUTOMATION_SECRET", "");
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const response = await get("/api/ready");
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({
+      status: "not_ready",
+      reason: "configuration",
+    });
+    expect(checkDatabase).not.toHaveBeenCalled();
+    expect(errorLog).toHaveBeenCalledWith(
+      "[Readiness] Production configuration invalid:",
+      expect.arrayContaining([expect.stringContaining("AUTOMATION_SECRET")])
+    );
+  });
+
+  it("logs only the database error code and keeps the public response generic", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("MANUS_PROJECT_ID", "xauterminal");
+    vi.stubEnv("MANUS_OAUTH_API_URL", "https://oauth.example.test");
+    vi.stubEnv("DATABASE_URL", "mysql://user:password@db.example.test/xauterminal");
+    vi.stubEnv("MANUS_JWT_SECRET", "j".repeat(40));
+    vi.stubEnv("AUTOMATION_SECRET", "a".repeat(40));
+    vi.stubEnv("DIRECT_LIVE_ENABLED", "false");
+    vi.mocked(checkDatabase).mockRejectedValue(
+      Object.assign(new Error("mysql://sensitive-connection-detail"), {
+        code: "ER_BAD_FIELD_ERROR",
+      })
+    );
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const response = await get("/api/ready");
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({
+      status: "not_ready",
+      reason: "database",
+    });
+    expect(errorLog).toHaveBeenCalledWith(
+      "[Readiness] Database probe failed:",
+      "ER_BAD_FIELD_ERROR"
+    );
+    expect(errorLog).not.toHaveBeenCalledWith(
+      "[Readiness] Database probe failed:",
+      expect.stringContaining("sensitive-connection-detail")
+    );
   });
 });

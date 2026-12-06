@@ -10,6 +10,7 @@ export function registerHealthRoutes(app: Express) {
   app.get("/api/ready", async (_req, res) => {
     const configIssues = productionConfigIssues();
     if (configIssues.length > 0) {
+      console.error("[Readiness] Production configuration invalid:", configIssues);
       res.status(503).json({ status: "not_ready", reason: "configuration" });
       return;
     }
@@ -20,7 +21,12 @@ export function registerHealthRoutes(app: Express) {
         return;
       }
       res.json({ status: "ready" });
-    } catch {
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      console.error(
+        "[Readiness] Database probe failed:",
+        typeof code === "string" ? code : "unknown"
+      );
       res.status(503).json({ status: "not_ready", reason: "database" });
     }
   });

@@ -392,7 +392,12 @@ export async function listRunningAutoConfigs(
   return db
     .select()
     .from(directAutoConfigs)
-    .where(eq(directAutoConfigs.state, "running"))
+    .where(
+      and(
+        eq(directAutoConfigs.state, "running"),
+        eq(directAutoConfigs.environment, "live")
+      )
+    )
     .orderBy(directAutoConfigs.updatedAt)
     .limit(limit);
 }
