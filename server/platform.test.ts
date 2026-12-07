@@ -47,11 +47,11 @@ describe("current platform integration", () => {
     );
     expect(appended).toHaveLength(0);
   });
-  it("uses a distinct secure app cookie behind the HTTPS Preview proxy", () => {
+  it("uses a secure first-party app cookie behind the HTTPS proxy", () => {
     expect(COOKIE_NAME).not.toBe("app_session_id");
     expect(
       getSessionCookieOptions({ protocol: "http", headers: {} } as never)
-    ).toMatchObject({ secure: true, httpOnly: true, sameSite: "none" });
+    ).toMatchObject({ secure: true, httpOnly: true, sameSite: "lax" });
   });
   it("binds signed app sessions to this project and accepts an empty display name", async () => {
     vi.stubEnv("MANUS_PROJECT_ID", "project-test");

@@ -10,7 +10,6 @@ function destinationFromSearch() {
 
 export default function Login() {
   const { user, loading: checkingSession } = useAuth();
-  const utils = trpc.useUtils();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -18,23 +17,7 @@ export default function Login() {
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
-  const finishAuth = async () => {
-    try {
-      await utils.auth.me.invalidate();
-      const session = await utils.auth.me.fetch();
-      if (!session) {
-        setError(
-          "Login diterima, tetapi sesi belum terbaca. Pastikan cookie situs diizinkan, lalu coba lagi di browser utama."
-        );
-        return;
-      }
-      window.location.replace(destinationFromSearch());
-    } catch {
-      setError(
-        "Login diterima, tetapi sesi belum terbaca. Muat ulang halaman ini dan coba lagi di browser utama."
-      );
-    }
-  };
+  const finishAuth = () => window.location.replace(destinationFromSearch());
   const login = trpc.auth.login.useMutation({
     onSuccess: finishAuth,
     onError: err => setError(err.message),

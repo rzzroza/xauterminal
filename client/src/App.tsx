@@ -27,7 +27,7 @@ function RouteFallback() {
 }
 
 function RequireAccount({ children }: { children: React.ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, loading, error } = useAuth();
   if (loading) {
     return (
       <div
@@ -36,6 +36,37 @@ function RequireAccount({ children }: { children: React.ReactNode }) {
       >
         Memeriksa sesi akun…
       </div>
+    );
+  }
+  if (error) {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-4">
+        <section className="panel grid max-w-lg gap-4 p-5 sm:p-8">
+          <h1 className="display text-base text-[var(--foreground)]">
+            Sesi belum dapat diperiksa
+          </h1>
+          <p
+            role="alert"
+            className="text-sm leading-relaxed text-[var(--muted-foreground)]"
+          >
+            Koneksi ke layanan akun gagal. Coba periksa sesi lagi atau masuk
+            ulang.
+          </p>
+          <button
+            type="button"
+            className="btn-amber min-h-11 px-4"
+            onClick={() => window.location.reload()}
+          >
+            Periksa sesi lagi
+          </button>
+          <a
+            href="/login?next=%2Flive"
+            className="btn-ghost flex min-h-11 items-center justify-center px-4"
+          >
+            Masuk ulang
+          </a>
+        </section>
+      </main>
     );
   }
   if (!user) return <Redirect to="/login?next=%2Flive" />;

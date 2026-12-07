@@ -127,7 +127,7 @@ describe("auth local", () => {
     expect(cookies[0]).toMatchObject({
       name: COOKIE_NAME,
       value: "test-session-cookie",
-      options: { httpOnly: true, secure: true, sameSite: "none" },
+      options: { httpOnly: true, secure: true, sameSite: "lax" },
     });
   });
 
@@ -206,7 +206,7 @@ describe("auth local", () => {
     expect(cookies[0]?.options).toMatchObject({
       httpOnly: true,
       secure: true,
-      sameSite: "none",
+      sameSite: "lax",
     });
   });
 
