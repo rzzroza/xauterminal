@@ -13,10 +13,10 @@ import { StatusPill } from "./ui-kit";
 function Wordmark() {
   return (
     <Link href="/" className="group flex items-center gap-3">
-      <span className="relative flex h-11 w-11 items-center justify-center bg-[var(--amber)]">
-        <span className="num text-[18px] font-semibold text-[#0a0a0a]">X</span>
+      <span className="relative flex h-11 w-11 items-center justify-center bg-[var(--mustard)]">
+        <span className="num text-[18px] font-semibold text-[var(--ink)]">X</span>
       </span>
-      <span className="num text-[17px] font-medium tracking-[0.18em] text-[var(--foreground)] sm:text-[19px]">
+        <span className="wordmark-display text-[var(--foreground)]">
         XAU<span className="text-[var(--amber)]">//</span>TERM
       </span>
     </Link>
@@ -51,9 +51,14 @@ function TickerTape({
         { k: "RATIO", v: quote.ratio.toFixed(5) },
       ]
     : [{ k: "FEED", v: "menghubungkan…" }];
-  const strip = [...items, ...items];
+  const strip = items;
   return (
-    <div className="marquee-wrap relative overflow-hidden border-y border-[var(--hair)] bg-[var(--panel)]">
+    <div
+      role="region"
+      aria-label="Data pasar XAU/USD"
+      tabIndex={0}
+      className="marquee-wrap relative overflow-x-auto border-y border-[var(--hair)] bg-[var(--panel)]"
+    >
       <div className="marquee-track py-1.5">
         {strip.map((it, i) => (
           <span
@@ -72,7 +77,7 @@ function TickerTape({
 
 export default function TerminalShell({ children }: { children: ReactNode }) {
   const [location] = useLocation();
-  const { quote, flash } = useQuote();
+  const { quote } = useQuote();
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
@@ -87,7 +92,7 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
       <a href="#main" className="skip-link">
         Lewati ke konten
       </a>
-      <header className="sticky top-0 z-30 border-b border-[var(--hair)] bg-[rgba(8,9,10,0.92)] backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-[var(--hair)] bg-[var(--panel)]">
         <div className="flex items-center gap-3 px-3 py-2 sm:gap-x-4 sm:px-5">
           <div className="flex shrink-0 items-center gap-3">
             <Wordmark />
@@ -100,23 +105,15 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
           <div className="flex min-w-0 items-end gap-2 sm:gap-3">
             <div>
               <div className="label mb-1 hidden sm:block">XAU/USD</div>
-              <div
-                className={`num text-[17px] font-medium leading-none tracking-tight sm:text-[26px] ${
-                  flash === "up"
-                    ? "tick-flash-up"
-                    : flash === "down"
-                      ? "tick-flash-down"
-                      : ""
-                }`}
-              >
-                {quote ? fmtPrice(quote.price) : "—"}
+              <div className="num text-[17px] font-medium leading-none tracking-tight sm:text-[26px]">
+                {quote ? fmtPrice(quote.price) : "-"}
               </div>
             </div>
             <div className="pb-0.5">
               <div
                 className={`num text-[10px] sm:text-[11px] ${signedClass(quote?.changePct ?? 0)}`}
               >
-                {quote ? fmtPct(quote.changePct) : "—"}
+                {quote ? fmtPct(quote.changePct) : "-"}
               </div>
             </div>
           </div>
@@ -141,7 +138,7 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
                       : "Feed degraded"}
               </StatusPill>
               <span className="num text-[10px] text-[var(--muted-foreground)]">
-                {quote ? `spread ${quote.spread.toFixed(2)}` : "spread —"}
+                {quote ? `spread ${quote.spread.toFixed(2)}` : "spread -"}
               </span>
             </div>
             <div className="hidden text-right sm:block">
@@ -171,13 +168,13 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
           Market feed · harga referensi XAU/USD · mode aman
         </span>
         <span className="num text-[10px] text-[var(--muted-foreground)]">
-          {quote ? "feed aktif" : "feed —"} · kontrak 100 oz · leverage 1:100
+          {quote ? "feed aktif" : "feed -"} · kontrak 100 oz · leverage 1:100
         </span>
       </footer>
 
       <nav
         aria-label="Navigasi utama"
-        className="fixed inset-x-0 bottom-0 z-30 flex border-t border-[var(--hair)] bg-[rgba(8,9,10,0.96)] pb-[env(safe-area-inset-bottom)] backdrop-blur"
+        className="fixed inset-x-0 bottom-0 z-30 flex border-t border-[var(--hair)] bg-[var(--panel)] pb-[env(safe-area-inset-bottom)]"
       >
         {NAV.map(item => {
           const active =

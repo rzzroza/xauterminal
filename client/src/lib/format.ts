@@ -8,12 +8,12 @@ export const intFmt = new Intl.NumberFormat("id-ID", {
 });
 
 export function fmtPrice(n: number | null | undefined): string {
-  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
+  if (n === null || n === undefined || !Number.isFinite(n)) return "-";
   return priceFmt.format(n);
 }
 
 export function fmtSigned(n: number | null | undefined, digits = 2): string {
-  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
+  if (n === null || n === undefined || !Number.isFinite(n)) return "-";
   const s = n.toLocaleString("en-US", {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
@@ -22,7 +22,7 @@ export function fmtSigned(n: number | null | undefined, digits = 2): string {
 }
 
 export function fmtMoney(n: number | null | undefined, digits = 2): string {
-  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
+  if (n === null || n === undefined || !Number.isFinite(n)) return "-";
   const sign = n < 0 ? "-" : "";
   return `${sign}$${Math.abs(n).toLocaleString("en-US", {
     minimumFractionDigits: digits,
@@ -31,7 +31,7 @@ export function fmtMoney(n: number | null | undefined, digits = 2): string {
 }
 
 export function fmtPct(n: number | null | undefined, digits = 2): string {
-  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
+  if (n === null || n === undefined || !Number.isFinite(n)) return "-";
   return `${n > 0 ? "+" : ""}${n.toFixed(digits)}%`;
 }
 

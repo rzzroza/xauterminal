@@ -368,14 +368,15 @@ export default function Backtest() {
     ? view.metrics.profitFactor >= 99
       ? "∞"
       : view.metrics.profitFactor.toFixed(2)
-    : "—";
+    : "-";
   const sharpe =
     view && Number.isFinite(view.metrics.sharpe)
       ? view.metrics.sharpe.toFixed(2)
-      : "—";
+      : "-";
 
   return (
     <TerminalShell>
+      <h1 className="sr-only">Realtime Backtest</h1>
       <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(260px,318px)_minmax(0,1fr)]">
         {/* ---------------- config rail ---------------- */}
         <div className="flex min-w-0 flex-col gap-3">
@@ -392,7 +393,7 @@ export default function Backtest() {
                     className={`border-b border-[var(--hair)] px-3 py-2.5 text-left transition-colors last:border-0 ${
                       active
                         ? "bg-[var(--amber-soft)]"
-                        : "hover:bg-white/[0.025]"
+                        : "hover:bg-[var(--panel-2)]"
                     }`}
                   >
                     <div className="flex items-center gap-2">
@@ -578,7 +579,7 @@ export default function Backtest() {
                     height={320}
                   />
                   {view?.pos && (
-                    <div className="absolute right-2 top-2 flex items-center gap-2 border border-[var(--hair)] bg-black/60 px-2 py-1 backdrop-blur">
+                    <div className="absolute right-2 top-2 flex items-center gap-2 border border-[var(--hair-strong)] bg-[var(--panel)] px-2 py-1">
                       <span
                         className="num text-[10px] font-semibold"
                         style={{
@@ -614,7 +615,7 @@ export default function Backtest() {
                   <span className="num text-[10px] text-[var(--muted-foreground)]">
                     {result.candles[cursor]
                       ? `${fmtTime(result.candles[cursor].t, true)} UTC`
-                      : "—"}
+                      : "-"}
                   </span>
                 </div>
               </>
@@ -697,7 +698,7 @@ export default function Backtest() {
                           );
                           window.location.assign("/live");
                         }}
-                        className="btn-amber min-h-9 px-2 py-1"
+                        className="btn-amber min-h-11 px-2 py-1"
                       >
                         Gunakan di Live
                       </button>
@@ -753,7 +754,7 @@ export default function Backtest() {
                         .map(t => (
                           <tr
                             key={t.id}
-                            className="border-b border-[var(--hair)] last:border-0 hover:bg-white/[0.02]"
+                            className="border-b border-[var(--hair)] last:border-0 hover:bg-[var(--panel-2)]"
                           >
                             <td className="num px-2.5 py-1.5 text-[10px] text-[var(--muted-foreground)]">
                               {t.id}
@@ -829,7 +830,7 @@ export default function Backtest() {
                 </span>
                 <button
                   type="button"
-                  className="btn-ghost min-h-9 px-2 py-1"
+                  className="btn-ghost min-h-11 px-2 py-1"
                   onClick={() => void runsQuery.refetch()}
                 >
                   Coba lagi
@@ -886,14 +887,14 @@ export default function Backtest() {
                     <div className="ml-auto flex gap-1.5">
                       <button
                         type="button"
-                        className="btn-ghost min-h-9 px-2 py-1"
+                        className="btn-ghost min-h-11 px-2 py-1"
                         onClick={() => applySaved(r)}
                       >
                         Terapkan
                       </button>
                       <button
                         type="button"
-                        className="btn-ghost px-2 py-1 hover:!border-[var(--down)] hover:!text-[var(--down)]"
+                        className="btn-ghost min-h-11 px-2 py-1 hover:!border-[var(--down)] hover:!text-[var(--down)]"
                         onClick={() => deleteRun.mutate({ clientId, id: r.id })}
                       >
                         Hapus
@@ -901,7 +902,7 @@ export default function Backtest() {
                     </div>
                   </div>
                   {expanded && (
-                    <div className="grid gap-3 border-t border-[var(--hair)] bg-white/[0.012] px-3 py-3 lg:grid-cols-[minmax(0,1fr)_280px]">
+                    <div className="grid gap-3 border-t border-[var(--hair)] bg-[var(--panel-2)] px-3 py-3 lg:grid-cols-[minmax(0,1fr)_280px]">
                       <div>
                         {savedEquity.length > 1 ? (
                           <EquityCurve
@@ -919,7 +920,7 @@ export default function Backtest() {
                         <div>
                           <div className="label mb-1">Profit factor</div>
                           <div className="num text-[12px]">
-                            {savedMetrics?.profitFactor?.toFixed(2) ?? "—"}
+                            {savedMetrics?.profitFactor?.toFixed(2) ?? "-"}
                           </div>
                         </div>
                         <div>
@@ -927,7 +928,7 @@ export default function Backtest() {
                           <div className="num text-[12px] text-[var(--down)]">
                             {savedMetrics?.maxDrawdownPct != null
                               ? `${savedMetrics.maxDrawdownPct.toFixed(1)}%`
-                              : "—"}
+                              : "-"}
                           </div>
                         </div>
                         <div>
@@ -935,13 +936,13 @@ export default function Backtest() {
                           <div className="num text-[12px]">
                             {savedMetrics?.sharpe != null
                               ? savedMetrics.sharpe.toFixed(2)
-                              : "—"}
+                              : "-"}
                           </div>
                         </div>
                         <div>
                           <div className="label mb-1">Trades</div>
                           <div className="num text-[12px]">
-                            {savedMetrics?.trades ?? "—"}
+                            {savedMetrics?.trades ?? "-"}
                           </div>
                         </div>
                       </div>

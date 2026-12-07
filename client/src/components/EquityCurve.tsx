@@ -48,14 +48,14 @@ export default function EquityCurve({
               <stop offset="100%" stopColor={color} stopOpacity={0} />
             </linearGradient>
           </defs>
-          <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
+          <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
           <XAxis
             dataKey="t"
             tickFormatter={(v: number) =>
               times ? fmtTime(v, true) : String(v)
             }
-            stroke="rgba(255,255,255,0.18)"
-            tick={{ fill: "#8A8F94", fontSize: 9, fontFamily: "IBM Plex Mono" }}
+            stroke="var(--chart-grid-strong)"
+            tick={{ fill: "var(--chart-text)", fontSize: 9, fontFamily: "Space Mono" }}
             minTickGap={48}
             axisLine={false}
             tickLine={false}
@@ -66,22 +66,23 @@ export default function EquityCurve({
             tickFormatter={(v: number) =>
               `$${Math.round(v).toLocaleString("en-US")}`
             }
-            stroke="rgba(255,255,255,0.18)"
-            tick={{ fill: "#8A8F94", fontSize: 9, fontFamily: "IBM Plex Mono" }}
+            stroke="var(--chart-grid-strong)"
+            tick={{ fill: "var(--chart-text)", fontSize: 9, fontFamily: "Space Mono" }}
             axisLine={false}
             tickLine={false}
           />
           <ReferenceLine
             y={initial}
-            stroke="rgba(255,255,255,0.25)"
+            stroke="var(--chart-grid-strong)"
             strokeDasharray="3 3"
           />
           <Tooltip
             contentStyle={{
-              background: "#0C0E0F",
-              border: "1px solid rgba(255,255,255,0.12)",
-              borderRadius: 2,
-              fontFamily: "IBM Plex Mono",
+              background: "var(--panel)",
+              border: "1px solid var(--hair-strong)",
+              borderRadius: 0,
+              color: "var(--foreground)",
+              fontFamily: "var(--font-mono)",
               fontSize: 11,
             }}
             labelFormatter={(v: number) =>

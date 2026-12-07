@@ -28,7 +28,7 @@ export default function Home() {
 
   return (
     <TerminalShell>
-      <main className="page-shell" aria-labelledby="dashboard-title">
+      <div className="page-shell" aria-labelledby="dashboard-title">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
           <div>
             <div className="label mb-2 text-[var(--amber)]">
@@ -36,7 +36,7 @@ export default function Home() {
             </div>
             <h1
               id="dashboard-title"
-              className="display text-[clamp(24px,6vw,40px)] leading-none text-[var(--foreground)]"
+              className="display text-[clamp(16px,2vw,24px)] leading-relaxed text-[var(--foreground)]"
             >
               Trading workspace
             </h1>
@@ -59,7 +59,7 @@ export default function Home() {
               koneksi.
             </div>
           ) : (
-            <div className="grid grid-cols-2 divide-x divide-y divide-[var(--hair)] sm:grid-cols-4 sm:divide-y-0">
+            <div className="grid grid-cols-2 min-[360px]:grid-cols-3 divide-x divide-y divide-[var(--hair)] sm:grid-cols-4 sm:divide-y-0">
               <StatCell
                 label="SPOT"
                 value={isLoading ? "…" : fmtPrice(quote?.spot)}
@@ -74,15 +74,15 @@ export default function Home() {
               <StatCell
                 label="ASK"
                 value={fmtPrice(quote?.ask)}
-                hint={quote ? `spread ${quote.spread.toFixed(2)}` : "—"}
+                hint={quote ? `spread ${quote.spread.toFixed(2)}` : "-"}
               />
               <StatCell
                 label="24H RANGE"
-                className="col-span-2 sm:col-span-1"
+                className="col-span-2 min-[360px]:col-span-3 sm:col-span-1"
                 value={
                   quote
-                    ? `${fmtPrice(quote.low)} — ${fmtPrice(quote.high)}`
-                    : "—"
+                    ? `${fmtPrice(quote.low)} - ${fmtPrice(quote.high)}`
+                    : "-"
                 }
                 hint="spot reference"
               />
@@ -155,7 +155,7 @@ export default function Home() {
             </span>
           </div>
         </Panel>
-      </main>
+      </div>
     </TerminalShell>
   );
 }

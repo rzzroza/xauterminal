@@ -207,9 +207,9 @@ export default function DirectTrading() {
     <TerminalShell>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border border-[var(--hair)] bg-[var(--panel)] px-3 py-2.5">
         <div className="min-w-0">
-          <div className="num text-[12px] tracking-[0.18em] text-[var(--amber)]">
+          <h1 className="num text-[12px] tracking-[0.18em] text-[var(--amber)]">
             MEXC AUTO-TRADE · LIVE
-          </div>
+          </h1>
           <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted-foreground)]">
             Strategi berjalan pada candle tertutup. API key disimpan terenkripsi
             di server; tidak ada buy/sell manual.
@@ -246,7 +246,7 @@ export default function DirectTrading() {
         autoStatus.isError) && (
         <div
           role="alert"
-          className="mb-3 flex flex-wrap items-center gap-2 border border-[var(--down)]/40 bg-[var(--panel)] px-3 py-2 text-[11px] text-[var(--down)]"
+          className="mb-3 flex flex-wrap items-center gap-2 border border-[var(--down)] bg-[var(--panel)] px-3 py-2 text-[11px] text-[var(--down)]"
         >
           <span>
             {overview.error?.message ??
@@ -257,7 +257,7 @@ export default function DirectTrading() {
           </span>
           <button
             type="button"
-            className="btn-ghost min-h-9 px-2 py-1"
+            className="btn-ghost min-h-11 px-2 py-1"
             onClick={() => {
               void overview.refetch();
               void market.refetch();
@@ -313,7 +313,7 @@ export default function DirectTrading() {
                     <td className={td}>
                       <button
                         type="button"
-                        className="min-h-9 text-left"
+                        className="min-h-11 text-left"
                         onClick={() => setSymbol(item.symbol)}
                         aria-label={`Pilih ${item.symbol}`}
                       >
@@ -417,7 +417,7 @@ export default function DirectTrading() {
                     <td className={`${td} hidden sm:table-cell`}>{log.qty}</td>
                     <td className={td}>{log.status}</td>
                     <td className={td}>
-                      {log.exchangeOrderId ?? log.orderLinkId ?? "—"}
+                      {log.exchangeOrderId ?? log.orderLinkId ?? "-"}
                     </td>
                   </tr>
                 ))}
@@ -556,7 +556,7 @@ export default function DirectTrading() {
                   </select>
                 </label>
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-3">
                 <label>
                   <span className="label mb-1 block">Risk %</span>
                   <input

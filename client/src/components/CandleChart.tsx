@@ -31,20 +31,6 @@ type Props = {
   emptyLabel?: string;
 };
 
-const C = {
-  bg: "#0b0d0e",
-  grid: "rgba(255,255,255,0.055)",
-  gridStrong: "rgba(255,255,255,0.09)",
-  up: "#2FBF71",
-  down: "#FF4B3E",
-  amber: "#FFB000",
-  text: "#8A8F94",
-  textStrong: "#E8E6E3",
-  vol: "rgba(255,255,255,0.16)",
-  emaFast: "#FFB000",
-  emaSlow: "#7FA8C9",
-};
-
 function niceStep(range: number, target: number) {
   const raw = range / Math.max(1, target);
   const mag = Math.pow(10, Math.floor(Math.log10(raw || 1)));
@@ -114,6 +100,24 @@ export default function CandleChart({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const styles = getComputedStyle(canvas);
+    const token = (name: string, fallback: string) =>
+      styles.getPropertyValue(name).trim() || fallback;
+    const C = {
+      bg: token("--chart-bg", "#fdfcf9"),
+      grid: token("--chart-grid", "rgba(58,58,68,0.1)"),
+      gridStrong: token("--chart-grid-strong", "rgba(58,58,68,0.24)"),
+      up: token("--chart-up", "#246b42"),
+      down: token("--chart-down", "#b3261e"),
+      amber: token("--chart-amber", "#715012"),
+      mustard: token("--chart-mustard", "#c9a86a"),
+      ink: token("--chart-ink", "#3a3a44"),
+      text: token("--chart-text", "#625e55"),
+      textStrong: token("--foreground", "#3a3a44"),
+      tagInk: token("--chart-tag-ink", "#fdfcf9"),
+      emaFast: token("--chart-amber", "#715012"),
+      emaSlow: token("--chart-5", "#3b627a"),
+    };
     ctx.clearRect(0, 0, size.w, size.h);
     ctx.fillStyle = C.bg;
     ctx.fillRect(0, 0, size.w, size.h);
@@ -128,7 +132,7 @@ export default function CandleChart({
 
     if (n === 0) {
       ctx.fillStyle = C.text;
-      ctx.font = "12px 'IBM Plex Mono', monospace";
+      ctx.font = "12px 'Space Mono', monospace";
       ctx.textAlign = "center";
       ctx.fillText(emptyLabel, size.w / 2, size.h / 2);
       return;
@@ -158,7 +162,7 @@ export default function CandleChart({
     // grid + price axis
     const gridStep = niceStep(span, 5);
     const start = Math.ceil(lo / gridStep) * gridStep;
-    ctx.font = "10px 'IBM Plex Mono', monospace";
+    ctx.font = "10px 'Space Mono', monospace";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     for (let p = start; p <= hi; p += gridStep) {
@@ -195,8 +199,7 @@ export default function CandleChart({
       for (let i = 0; i < n; i++) {
         const c = candles[i];
         const h = (c.v / maxVol) * volMaxH;
-        ctx.fillStyle =
-          c.c >= c.o ? "rgba(47,191,113,0.32)" : "rgba(255,75,62,0.32)";
+        ctx.fillStyle = c.c >= c.o ? C.up : C.down;
         ctx.fillRect(x(i) - bodyW / 2, volTop + volMaxH - h, bodyW, h);
       }
       ctx.fillStyle = C.text;
@@ -273,7 +276,7 @@ export default function CandleChart({
         ctx.fillStyle = line.color;
         ctx.textAlign = "left";
         ctx.textBaseline = "bottom";
-        ctx.font = "9px 'IBM Plex Mono', monospace";
+        ctx.font = "9px 'Space Mono', monospace";
         ctx.fillText(`${line.label} ${fmtPrice(line.p)}`, 6, yy - 3);
       }
       ctx.setLineDash([]);
@@ -289,7 +292,7 @@ export default function CandleChart({
           ? m.side === "buy"
             ? C.up
             : C.down
-          : "rgba(232,230,227,0.75)";
+          : C.textStrong;
       ctx.beginPath();
       if (m.kind === "entry") {
         if (m.side === "buy") {
@@ -313,7 +316,7 @@ export default function CandleChart({
     const lastCandle = candles[n - 1];
     const up = lastCandle.c >= lastCandle.o;
     const lpY = Math.round(y(lp)) + 0.5;
-    ctx.strokeStyle = up ? "rgba(47,191,113,0.5)" : "rgba(255,75,62,0.5)";
+    ctx.strokeStyle = up ? C.up : C.down;
     ctx.setLineDash([2, 3]);
     ctx.beginPath();
     ctx.moveTo(0, lpY);
@@ -322,8 +325,8 @@ export default function CandleChart({
     ctx.setLineDash([]);
     ctx.fillStyle = up ? C.up : C.down;
     ctx.fillRect(plotW + 1, lpY - 8, padRight - 2, 16);
-    ctx.fillStyle = "#08090A";
-    ctx.font = "600 10px 'IBM Plex Mono', monospace";
+    ctx.fillStyle = C.tagInk;
+    ctx.font = "700 10px 'Space Mono', monospace";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillText(fmtPrice(lp), plotW + 6, lpY);
@@ -332,7 +335,7 @@ export default function CandleChart({
     if (hover !== null && hover >= 0 && hover < n) {
       const cx = Math.round(x(hover)) + 0.5;
       const cy = y(candles[hover].c);
-      ctx.strokeStyle = "rgba(255,176,0,0.45)";
+      ctx.strokeStyle = C.amber;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(cx, padTop);
@@ -341,10 +344,10 @@ export default function CandleChart({
       ctx.lineTo(plotW, cy);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = C.amber;
+      ctx.fillStyle = C.mustard;
       ctx.fillRect(plotW + 1, cy - 8, padRight - 2, 16);
-      ctx.fillStyle = "#08090A";
-      ctx.font = "600 10px 'IBM Plex Mono', monospace";
+      ctx.fillStyle = C.ink;
+      ctx.font = "700 10px 'Space Mono', monospace";
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.fillText(fmtPrice(candles[hover].c), plotW + 6, cy);
@@ -397,7 +400,7 @@ export default function CandleChart({
         onMouseLeave={() => setHover(null)}
       />
       {hovered && candles.length > 0 && (
-        <div className="pointer-events-none absolute left-2 top-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-sm bg-black/55 px-2 py-1 backdrop-blur-sm">
+        <div className="pointer-events-none absolute left-2 top-2 flex flex-wrap items-center gap-x-3 gap-y-1 border border-[var(--hair-strong)] bg-[var(--panel)] px-2 py-1">
           <span className="label">O</span>
           <span className="num text-[11px] text-[var(--foreground)]">
             {fmtPrice(hovered.o)}

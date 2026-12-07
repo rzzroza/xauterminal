@@ -13,7 +13,7 @@ const Backtest = lazy(() => import("@/pages/Backtest"));
 
 function RouteFallback() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[var(--ink)]">
+    <div className="flex min-h-screen items-center justify-center bg-background">
       <div className="flex flex-col items-center gap-2">
         <span className="num text-[11px] tracking-[0.3em] text-[var(--amber)]">
           XAU//TERM
@@ -46,19 +46,19 @@ function Router() {
 function App() {
   return (
     <ErrorBoundary>
-      <ThemeProvider defaultTheme="dark">
+      <ThemeProvider defaultTheme="light">
         <TooltipProvider>
           <Toaster
-            theme="dark"
+            theme="light"
             position="top-right"
             toastOptions={{
               style: {
-                background: "#0C0E0F",
-                border: "1px solid rgba(255,255,255,0.12)",
-                borderRadius: "2px",
-                fontFamily: "'IBM Plex Mono', monospace",
+                background: "var(--panel)",
+                border: "2px solid var(--hair-strong)",
+                borderRadius: "0px",
+                fontFamily: "var(--font-mono)",
                 fontSize: "12px",
-                color: "#E8E6E3",
+                color: "var(--foreground)",
               },
             }}
           />

@@ -92,7 +92,7 @@ export function Segmented<T extends string>({
 }) {
   return (
     <div
-      className={`inline-flex items-stretch border border-[var(--hair)] ${className}`}
+      className={`inline-flex flex-wrap items-stretch border border-[var(--hair)] ${className}`}
     >
       {options.map(o => {
         const active = o.value === value;
@@ -102,10 +102,10 @@ export function Segmented<T extends string>({
             type="button"
             onClick={() => onChange(o.value)}
             aria-pressed={active}
-            className={`num inline-flex items-center justify-center transition-colors ${size === "sm" ? "min-h-8 px-2.5 py-1 text-[11px]" : "min-h-10 px-3 py-1.5 text-[12px]"} ${
+            className={`num inline-flex min-w-11 items-center justify-center transition-colors ${size === "sm" ? "min-h-11 px-2.5 py-1 text-[11px]" : "min-h-11 px-3 py-1.5 text-[12px]"} ${
               active
-                ? "bg-[var(--amber)] font-semibold text-[#0a0a0a]"
-                : "text-[var(--muted-foreground)] hover:bg-white/[0.04] hover:text-[var(--foreground)]"
+                ? "bg-[var(--mustard)] font-semibold text-[var(--ink)]"
+                : "text-[var(--muted-foreground)] hover:bg-[var(--panel-2)] hover:text-[var(--foreground)]"
             }`}
           >
             {o.label}
