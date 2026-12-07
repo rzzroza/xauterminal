@@ -3,10 +3,7 @@ import { productionConfigIssues } from "./env";
 
 const validProductionEnv: NodeJS.ProcessEnv = {
   NODE_ENV: "production",
-  MANUS_PROJECT_ID: "xauterminal",
-  MANUS_OAUTH_API_URL: "https://oauth.example.test",
   DATABASE_URL: "mysql://user:pass@db.example.test:3306/xauterminal",
-  MANUS_JWT_SECRET: "j".repeat(40),
   AUTOMATION_SECRET: "a".repeat(40),
 };
 
@@ -15,20 +12,14 @@ describe("productionConfigIssues", () => {
     expect(productionConfigIssues(validProductionEnv)).toEqual([]);
   });
 
-  it("rejects missing core configuration and insecure OAuth URLs", () => {
+  it("rejects missing database configuration", () => {
     const issues = productionConfigIssues({
       ...validProductionEnv,
-      MANUS_PROJECT_ID: "",
-      MANUS_OAUTH_API_URL: "http://oauth.example.test",
       DATABASE_URL: "postgres://db.example.test/app",
-      MANUS_JWT_SECRET: "short",
     });
     expect(issues).toEqual(
       expect.arrayContaining([
-        expect.stringContaining("MANUS_PROJECT_ID"),
-        expect.stringContaining("HTTPS"),
         expect.stringContaining("MySQL"),
-        expect.stringContaining("32 bytes"),
       ])
     );
   });

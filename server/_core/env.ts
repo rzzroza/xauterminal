@@ -1,5 +1,6 @@
-// Platform values are read at use time. See the Webdev service/authentication skills.
+// Runtime configuration for the public XAU//TERM deployment.
 export const ENV = {
+  // Legacy OAuth modules remain isolated and are no longer registered by the API.
   get appId() {
     return process.env.MANUS_PROJECT_ID ?? "";
   },
@@ -48,18 +49,6 @@ export const ENV = {
 export function productionConfigIssues(env: NodeJS.ProcessEnv = process.env) {
   if (env.NODE_ENV !== "production") return [];
   const issues: string[] = [];
-  if (!env.MANUS_PROJECT_ID?.trim())
-    issues.push("MANUS_PROJECT_ID is required");
-  if (!env.MANUS_OAUTH_API_URL?.trim()) {
-    issues.push("MANUS_OAUTH_API_URL is required");
-  } else {
-    try {
-      if (new URL(env.MANUS_OAUTH_API_URL).protocol !== "https:")
-        issues.push("MANUS_OAUTH_API_URL must use HTTPS");
-    } catch {
-      issues.push("MANUS_OAUTH_API_URL must be a valid URL");
-    }
-  }
   if (!env.DATABASE_URL?.trim()) {
     issues.push("DATABASE_URL is required");
   } else {
@@ -71,9 +60,6 @@ export function productionConfigIssues(env: NodeJS.ProcessEnv = process.env) {
       issues.push("DATABASE_URL must be a valid MySQL URL");
     }
   }
-  if (!env.MANUS_JWT_SECRET || Buffer.byteLength(env.MANUS_JWT_SECRET) < 32)
-    issues.push("MANUS_JWT_SECRET must contain at least 32 bytes");
-
   if (
     env.AUTO_TRADE_WORKER_ENABLED === "true" &&
     env.AUTO_TRADE_PERSISTENT_RUNTIME !== "true"

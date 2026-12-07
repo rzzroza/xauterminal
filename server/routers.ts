@@ -181,7 +181,7 @@ export const appRouter = router({
         mapDirectError(error);
       }
     }),
-    market: protectedProcedure.query(async () => {
+    market: publicProcedure.query(async () => {
       try {
         return await getDirectMarket();
       } catch (error) {
