@@ -1,14 +1,25 @@
-import { COOKIE_NAME } from "@shared/const";
+import { COOKIE_NAME, SESSION_TTL_MS } from "@shared/const";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { DEFAULT_PARAMS, STRATEGY_IDS } from "../client/src/lib/engine";
 import { getSessionCookieOptions } from "./_core/cookies";
+import { sdk } from "./_core/sdk";
+import {
+  clearLoginRateLimit,
+  createLocalAccount,
+  enforceRateLimit,
+  getClientIp,
+  normalizeUsername,
+  verifyPassword,
+} from "./_core/localAuth";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import {
   deleteBacktestRun,
+  getUserByUsername,
   listBacktestRuns,
   revokeUserSessions,
   saveBacktestRun,
+  upsertUser,
 } from "./db";
 import { getCandles, getQuote, isTimeframe } from "./market";
 import { MEXCError } from "./direct/mexc";
@@ -135,7 +146,77 @@ function mapDirectError(error: unknown): never {
 
 export const appRouter = router({
   auth: router({
-    me: publicProcedure.query(opts => opts.ctx.user),
+    me: publicProcedure.query(({ ctx }) => {
+      const user = ctx.user;
+      if (!user) return null;
+      return {
+        id: user.id,
+        username: user.username,
+        name: user.name,
+        email: user.email,
+        loginMethod: user.loginMethod,
+        role: user.role,
+      };
+    }),
+    register: publicProcedure
+      .input(
+        z.object({
+          username: z.string().trim().min(3).max(32),
+          password: z.string().min(10).max(128),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const ip = getClientIp(ctx.req);
+        await enforceRateLimit("register", ip);
+        const user = await createLocalAccount(input.username, input.password);
+        const token = await sdk.createSessionToken(user.openId, {
+          name: user.name ?? user.username ?? "",
+          expiresInMs: SESSION_TTL_MS,
+          sessionVersion: user.sessionVersion,
+        });
+        ctx.res.cookie(COOKIE_NAME, token, {
+          ...getSessionCookieOptions(ctx.req),
+          maxAge: SESSION_TTL_MS,
+        });
+        return { success: true } as const;
+      }),
+    login: publicProcedure
+      .input(
+        z.object({
+          username: z.string().trim().min(1).max(32),
+          password: z.string().min(1).max(128),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const ip = getClientIp(ctx.req);
+        await enforceRateLimit("login", ip);
+        const user = await getUserByUsername(normalizeUsername(input.username));
+        const passwordMatches = await verifyPassword(
+          input.password,
+          user?.passwordHash ?? null
+        );
+        if (!user || !user.passwordHash || !passwordMatches) {
+          throw new TRPCError({
+            code: "UNAUTHORIZED",
+            message: "Username atau password tidak cocok.",
+          });
+        }
+        await clearLoginRateLimit(ip);
+        await upsertUser({
+          openId: user.openId,
+          lastSignedIn: new Date(),
+        });
+        const token = await sdk.createSessionToken(user.openId, {
+          name: user.name ?? user.username ?? "",
+          expiresInMs: SESSION_TTL_MS,
+          sessionVersion: user.sessionVersion,
+        });
+        ctx.res.cookie(COOKIE_NAME, token, {
+          ...getSessionCookieOptions(ctx.req),
+          maxAge: SESSION_TTL_MS,
+        });
+        return { success: true } as const;
+      }),
     logout: protectedProcedure.mutation(async ({ ctx }) => {
       await revokeUserSessions(ctx.user.openId);
       const cookieOptions = getSessionCookieOptions(ctx.req);

@@ -27,7 +27,7 @@ function queueReadySchema(
   orderLinkColumnCount = 1,
   nonUnique: number | null = 0
 ) {
-  for (let index = 0; index < 5; index += 1) {
+  for (let index = 0; index < 7; index += 1) {
     executeMock.mockResolvedValueOnce([]);
   }
   executeMock.mockResolvedValueOnce([
@@ -62,7 +62,7 @@ describe("checkDatabase", () => {
     const checkDatabase = await loadCheckDatabase();
 
     await expect(checkDatabase()).resolves.toBe(true);
-    expect(executeMock).toHaveBeenCalledTimes(6);
+    expect(executeMock).toHaveBeenCalledTimes(8);
   });
 
   it.each([

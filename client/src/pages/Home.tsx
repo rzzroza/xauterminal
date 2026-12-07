@@ -22,6 +22,34 @@ const modules = [
   },
 ];
 
+const references = [
+  {
+    src: "/dashboard/references/reference-01.png",
+    title: "Arah visual XAU//TERM",
+    alt: "Sampul pixel-art rencana pembaruan web dengan tim di depan komputer.",
+  },
+  {
+    src: "/dashboard/references/reference-02.png",
+    title: "Sekilas rencana",
+    alt: "Slide rencana berisi repositori Git, pilar teknis, dan fase rilis.",
+  },
+  {
+    src: "/dashboard/references/reference-03.png",
+    title: "Pilar teknis",
+    alt: "Slide yang merangkum repo Git, terminal, dan database.",
+  },
+  {
+    src: "/dashboard/references/reference-04.png",
+    title: "Fase pengerjaan",
+    alt: "Timeline empat fase pengerjaan dari setup repo hingga migrasi database.",
+  },
+  {
+    src: "/dashboard/references/reference-05.png",
+    title: "Komponen tampilan",
+    alt: "Empat contoh komponen dashboard, navigasi, terminal, dan tabel data.",
+  },
+];
+
 export default function Home() {
   const { quote, isLoading, isStale, isError } = useQuote();
   const marketTone = quote && quote.change >= 0 ? "up" : "down";
@@ -153,6 +181,40 @@ export default function Home() {
             <span>
               Live tetap diblokir server sampai konfigurasi server yang aman.
             </span>
+          </div>
+        </Panel>
+
+        <Panel
+          title="REFERENSI VISUAL"
+          meta="arsip deck pembaruan"
+          className="mt-3"
+        >
+          <div className="grid gap-px bg-[var(--hair)] sm:grid-cols-2 xl:grid-cols-3">
+            {references.map(({ src, title, alt }) => (
+              <a
+                key={src}
+                href={src}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Buka gambar: ${title}`}
+                className="group min-w-0 bg-[var(--panel)] p-3 transition-colors hover:bg-[var(--amber-soft)] focus-visible:bg-[var(--amber-soft)]"
+              >
+                <img
+                  src={src}
+                  alt={alt}
+                  width="1280"
+                  height="720"
+                  loading="lazy"
+                  className="aspect-video w-full border border-[var(--hair)] bg-[var(--panel-3)] object-contain"
+                />
+                <span className="mt-2 block text-xs font-bold text-[var(--foreground)]">
+                  {title}
+                </span>
+                <span className="mt-1 block text-[10px] text-[var(--muted-foreground)]">
+                  Buka gambar ukuran penuh
+                </span>
+              </a>
+            ))}
           </div>
         </Panel>
       </div>

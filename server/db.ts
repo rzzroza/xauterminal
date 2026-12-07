@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import {
   backtestRuns,
+  authLoginAttempts,
   InsertBacktestRun,
   InsertUser,
   users,
@@ -84,6 +85,8 @@ export async function checkDatabase() {
   // Readiness must distinguish a reachable database from one that has not had
   // the safety/session migration applied yet.
   await db.execute(sql`select sessionVersion from users limit 0`);
+  await db.execute(sql`select username, passwordHash from users limit 0`);
+  await db.execute(sql`select bucketKey from auth_login_attempts limit 0`);
   await db.execute(
     sql`select needsReconciliation from direct_auto_configs limit 0`
   );
@@ -191,6 +194,58 @@ export async function getUserByOpenId(openId: string) {
     .limit(1);
 
   return result.length > 0 ? result[0] : undefined;
+}
+
+export async function getUserByUsername(username: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const result = await db
+    .select()
+    .from(users)
+    .where(eq(users.username, username))
+    .limit(1);
+  return result[0];
+}
+
+export async function createLocalUser(user: InsertUser) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.insert(users).values(user);
+  return getUserByOpenId(user.openId);
+}
+
+export async function consumeAuthAttempt(bucketKey: string, windowMs: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const now = Date.now();
+  const windowExpired = sql`${authLoginAttempts.windowStartedAt} <= ${now - windowMs}`;
+  await db
+    .insert(authLoginAttempts)
+    .values({
+      bucketKey,
+      attempts: 1,
+      windowStartedAt: now,
+    })
+    .onDuplicateKeyUpdate({
+      set: {
+        attempts: sql`IF(${windowExpired}, 1, ${authLoginAttempts.attempts} + 1)`,
+        windowStartedAt: sql`IF(${windowExpired}, ${now}, ${authLoginAttempts.windowStartedAt})`,
+      },
+    });
+  const result = await db
+    .select()
+    .from(authLoginAttempts)
+    .where(eq(authLoginAttempts.bucketKey, bucketKey))
+    .limit(1);
+  return result[0] ?? { attempts: 1, windowStartedAt: now };
+}
+
+export async function clearAuthAttempt(bucketKey: string) {
+  const db = await getDb();
+  if (!db) return;
+  await db
+    .delete(authLoginAttempts)
+    .where(eq(authLoginAttempts.bucketKey, bucketKey));
 }
 
 export async function revokeUserSessions(openId: string) {

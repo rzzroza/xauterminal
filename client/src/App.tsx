@@ -5,6 +5,8 @@ import DirectTrading from "@/pages/DirectTrading";
 import Home from "@/pages/Home";
 import NotFound from "@/pages/NotFound";
 import { Redirect, Route, Switch } from "wouter";
+import Login from "@/pages/Login";
+import { useAuth } from "@/_core/hooks/useAuth";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 
@@ -24,6 +26,22 @@ function RouteFallback() {
   );
 }
 
+function RequireAccount({ children }: { children: React.ReactNode }) {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return (
+      <div
+        className="flex min-h-screen items-center justify-center p-4"
+        role="status"
+      >
+        Memeriksa sesi akun…
+      </div>
+    );
+  }
+  if (!user) return <Redirect to="/login?next=%2Flive" />;
+  return <>{children}</>;
+}
+
 function Router() {
   return (
     <Suspense fallback={<RouteFallback />}>
@@ -31,7 +49,12 @@ function Router() {
         <Route path="/">
           <Home />
         </Route>
-        <Route path="/live" component={DirectTrading} />
+        <Route path="/login" component={Login} />
+        <Route path="/live">
+          <RequireAccount>
+            <DirectTrading />
+          </RequireAccount>
+        </Route>
         <Route path="/direct">
           <Redirect to="/live" />
         </Route>

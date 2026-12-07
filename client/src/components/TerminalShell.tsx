@@ -9,14 +9,17 @@ import {
   signedClass,
 } from "@/lib/format";
 import { StatusPill } from "./ui-kit";
+import { useAuth } from "@/_core/hooks/useAuth";
 
 function Wordmark() {
   return (
     <Link href="/" className="group flex items-center gap-3">
       <span className="relative flex h-11 w-11 items-center justify-center bg-[var(--mustard)]">
-        <span className="num text-[18px] font-semibold text-[var(--ink)]">X</span>
+        <span className="num text-[18px] font-semibold text-[var(--ink)]">
+          X
+        </span>
       </span>
-        <span className="wordmark-display text-[var(--foreground)]">
+      <span className="wordmark-display text-[var(--foreground)]">
         XAU<span className="text-[var(--amber)]">//</span>TERM
       </span>
     </Link>
@@ -77,6 +80,7 @@ function TickerTape({
 
 export default function TerminalShell({ children }: { children: ReactNode }) {
   const [location] = useLocation();
+  const { user, isAuthenticated, loading, logout } = useAuth();
   const { quote } = useQuote();
   const [now, setNow] = useState(Date.now());
 
@@ -147,6 +151,30 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
                 {fmtClockUtc(now)}
               </div>
             </div>
+            {loading ? (
+              <span
+                className="hidden text-[10px] text-[var(--muted-foreground)] sm:block"
+                aria-live="polite"
+              >
+                Memeriksa akun…
+              </span>
+            ) : isAuthenticated ? (
+              <button
+                type="button"
+                onClick={() => void logout()}
+                className="btn-ghost min-h-11 px-2.5 text-[10px] sm:px-3"
+                aria-label={`Keluar dari akun ${user?.username ?? user?.name ?? "pengguna"}`}
+              >
+                Keluar
+              </button>
+            ) : (
+              <Link
+                href="/login"
+                className="btn-ghost flex min-h-11 items-center px-2.5 text-[10px] sm:px-3"
+              >
+                Masuk
+              </Link>
+            )}
           </div>
         </div>
 

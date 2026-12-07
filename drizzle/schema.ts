@@ -26,6 +26,8 @@ export const users = mysqlTable("users", {
   id: int("id").autoincrement().primaryKey(),
   /** Manus OAuth identifier (openId) returned from the OAuth callback. Unique per user. */
   openId: varchar("openId", { length: 64 }).notNull().unique(),
+  username: varchar("username", { length: 32 }).unique(),
+  passwordHash: varchar("passwordHash", { length: 255 }),
   name: text("name"),
   email: varchar("email", { length: 320 }),
   loginMethod: varchar("loginMethod", { length: 64 }),
@@ -38,6 +40,13 @@ export const users = mysqlTable("users", {
 
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
+
+/** Hashed client-IP buckets for persistent signup and login throttling. */
+export const authLoginAttempts = mysqlTable("auth_login_attempts", {
+  bucketKey: varchar("bucketKey", { length: 64 }).primaryKey(),
+  attempts: int("attempts").notNull().default(0),
+  windowStartedAt: bigint("windowStartedAt", { mode: "number" }).notNull(),
+});
 
 /**
  * Trade Vault: one row per anonymous terminal (per-device client id).
