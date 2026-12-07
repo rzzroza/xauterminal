@@ -50,8 +50,9 @@ const BAR_OPTIONS = [
   { value: "2500", label: "2.500" },
 ];
 
-/** Candles visible in the chart at once — keeps candles readable on any run length. */
-const WINDOW = 240;
+/** Fewer visible candles on narrow screens keep each bar readable. */
+const chartWindowForWidth = (width: number) =>
+  width < 640 ? 48 : width < 1024 ? 120 : 240;
 
 type ParamText = Record<ParamKey, string>;
 
@@ -114,6 +115,9 @@ export default function Backtest() {
   const [balanceInput, setBalanceInput] = useState("10000");
   const [spreadInput, setSpreadInput] = useState("0.30");
   const [commissionInput, setCommissionInput] = useState("0");
+  const [chartWindow, setChartWindow] = useState(() =>
+    chartWindowForWidth(window.innerWidth)
+  );
 
   const [result, setResult] = useState<BacktestResult | null>(null);
   const [cursor, setCursor] = useState(0);
@@ -122,6 +126,15 @@ export default function Backtest() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [openRun, setOpenRun] = useState<number | null>(null);
+
+  useEffect(() => {
+    const updateChartWindow = () => {
+      const next = chartWindowForWidth(window.innerWidth);
+      setChartWindow(current => (current === next ? current : next));
+    };
+    window.addEventListener("resize", updateChartWindow, { passive: true });
+    return () => window.removeEventListener("resize", updateChartWindow);
+  }, []);
 
   const params: StrategyParams = useMemo(() => {
     const raw: Partial<StrategyParams> = {};
@@ -275,7 +288,7 @@ export default function Backtest() {
     };
   }, [result, cursor]);
 
-  const windowStart = Math.max(0, cursor + 1 - WINDOW);
+  const windowStart = Math.max(0, cursor + 1 - chartWindow);
   const visibleCandles = useMemo(
     () => (result ? result.candles.slice(windowStart, cursor + 1) : []),
     [result, windowStart, cursor]

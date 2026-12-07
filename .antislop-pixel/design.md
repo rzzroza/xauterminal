@@ -30,4 +30,6 @@ Reading this as: terminal trading dan backtest XAU/USD untuk operator yang meman
 | Tiap route punya satu focal point operasional | Overview dimulai dari market pulse, Backtest dari konfigurasi strategi, dan Live dari gate server. |
 | Ticker dibuat statis dan dot live tidak berdenyut | Sesuai dial MOTION 1; nilai dan status tetap tampil, sedangkan playback backtest tetap berjalan karena itu interaksi inti. |
 | Ruang kosong tidak diisi dengan metrik rekaan | Dashboard menunggu data market atau hasil simulasi sungguhan, jadi canvas tetap tenang tanpa statistik dekoratif. |
+| Jendela candle menyusut pada layar sempit | Membatasi chart Backtest ke 48 bar pada layar ponsel, 120 pada tablet, dan 240 pada desktop agar badan candle tetap mudah dibaca saat simulasi berjalan. |
+| Warna candle memakai token status situs | Hijau evergreen `#2f6b4f` dan merah bata `#a3443a` memberi kontras kuat di atas panel terang; nilai yang sama dipakai pada status untung/rugi dan chart. |
 | Kontrol sentuh minimum 44 px dan susunan mobile yang bertumpuk | Menjaga aksi tetap terjangkau pada layar ponsel dan saat lebar efektif menyusut karena zoom. |
