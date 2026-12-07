@@ -41,8 +41,8 @@ export default function Home() {
               Trading workspace
             </h1>
             <p className="mt-2 max-w-xl text-sm text-[var(--muted-foreground)]">
-              Satu panel untuk memantau feed, kesiapan koneksi, dan masuk ke
-              modul trading dari HP.
+              Pantau feed market dan uji strategi dari HP. Live trading tetap
+              dikunci server sampai kontrol admin yang aman tersedia.
             </p>
           </div>
         </div>
@@ -131,10 +131,10 @@ export default function Home() {
         >
           <div className="grid gap-px bg-[var(--hair)] sm:grid-cols-4">
             {[
-              "1 · Masuk aplikasi",
+              "1 · Buka market data",
               "2 · Uji strategi di Backtest",
-              "3 · Hubungkan API MEXC",
-              "4 · START auto-trade Live",
+              "3 · Tinjau hasil dan risiko",
+              "4 · Live tetap dikunci server",
             ].map(step => (
               <div
                 key={step}

@@ -91,24 +91,22 @@ export default function DirectTrading() {
     localStorage.removeItem(HANDOFF_KEY);
   }, []);
 
-  const me = trpc.auth.me.useQuery();
-  const signedIn = Boolean(me.data);
   const overview = trpc.direct.overview.useQuery(undefined, {
-    enabled: signedIn,
+    enabled: false,
     refetchInterval: 5_000,
     retry: false,
   });
   const market = trpc.direct.market.useQuery(undefined, {
-    enabled: signedIn,
+    enabled: true,
     refetchInterval: 5_000,
     retry: false,
   });
   const logs = trpc.direct.logs.useQuery(undefined, {
-    enabled: signedIn,
+    enabled: false,
     refetchInterval: 10_000,
   });
   const autoStatus = trpc.direct.autoStatus.useQuery(undefined, {
-    enabled: signedIn,
+    enabled: false,
     refetchInterval: 5_000,
   });
 
@@ -232,12 +230,13 @@ export default function DirectTrading() {
         </div>
       </div>
 
-      {!signedIn && !me.isLoading && (
+      {!liveEnabled && (
         <div
           role="alert"
           className="mb-3 border border-[var(--hair)] bg-[var(--panel)] px-3 py-2 text-[11px] text-[var(--muted-foreground)]"
         >
-          Masuk ke aplikasi untuk menghubungkan akun dan mengelola auto-trade.
+          Live trading dikunci server. Market data tetap publik, tetapi API key
+          MEXC dan auto-trade tidak dapat diaktifkan dari browser ini.
         </div>
       )}
 
@@ -434,7 +433,13 @@ export default function DirectTrading() {
               connected ? `${accountLabel} · ${accountFingerprint}` : "LIVE"
             }
           >
-            {connected && balance ? (
+            {!liveEnabled ? (
+              <div className="p-3 text-[11px] leading-relaxed text-[var(--muted-foreground)]">
+                Koneksi exchange belum tersedia. Administrator harus
+                mengaktifkan kontrol live secara eksplisit di server terlebih
+                dahulu. Jangan memasukkan API key selama status ini aktif.
+              </div>
+            ) : connected && balance ? (
               <>
                 <div className="grid grid-cols-2">
                   <StatCell label="Equity" value={fmtMoney(balance.equity)} />
@@ -498,7 +503,7 @@ export default function DirectTrading() {
                   type="button"
                   className="btn-amber w-full py-2.5 disabled:opacity-40"
                   disabled={
-                    !signedIn ||
+                    !liveEnabled ||
                     connect.isPending ||
                     apiKey.length < 8 ||
                     apiSecret.length < 8

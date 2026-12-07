@@ -11,7 +11,6 @@ import EquityCurve from "@/components/EquityCurve";
 import TerminalShell from "@/components/TerminalShell";
 import { EmptyRow, Panel, Segmented, StatCell } from "@/components/ui-kit";
 import { useClientId } from "@/hooks/useMarket";
-import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import {
   computeMetrics,
@@ -106,7 +105,6 @@ function TextField({
 
 export default function Backtest() {
   const clientId = useClientId();
-  const auth = useAuth();
   const utils = trpc.useUtils();
 
   const [strategy, setStrategy] = useState<StrategyId>("orderflow");
@@ -137,7 +135,7 @@ export default function Backtest() {
 
   const runsQuery = trpc.backtest.listRuns.useQuery(
     { clientId },
-    { enabled: Boolean(auth.user), refetchOnWindowFocus: false, retry: 1 }
+    { enabled: false, refetchOnWindowFocus: false, retry: 1 }
   );
   const saveRun = trpc.backtest.saveRun.useMutation({
     onSuccess: () => {
@@ -703,18 +701,9 @@ export default function Backtest() {
                       >
                         Gunakan di Live
                       </button>
-                      <button
-                        type="button"
-                        onClick={save}
-                        disabled={!auth.user || saving || saveRun.isPending}
-                        className="btn-ghost px-2 py-1 disabled:opacity-40"
-                      >
-                        {!auth.user
-                          ? "Login untuk menyimpan"
-                          : saving
-                            ? "Menyimpan…"
-                            : "Simpan ke vault"}
-                      </button>
+                      <span className="btn-ghost inline-flex cursor-not-allowed px-2 py-1 opacity-40">
+                        Penyimpanan histori dikunci
+                      </span>
                     </div>
                   }
                 >
