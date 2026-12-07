@@ -4434,7 +4434,12 @@ function registerAutomationRoutes(app) {
     try {
       const result = await tickAutoTrade();
       res.json({ ok: true, at: (/* @__PURE__ */ new Date()).toISOString(), ...result });
-    } catch {
+    } catch (error) {
+      const details = error;
+      console.error("[Automation] Direct tick failed:", {
+        name: typeof details?.name === "string" ? details.name : "Error",
+        code: typeof details?.code === "string" ? details.code : "UNKNOWN"
+      });
       res.status(500).json({ ok: false, error: "tick gagal" });
     } finally {
       inFlight = false;

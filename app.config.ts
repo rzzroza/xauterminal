@@ -1,3 +1,4 @@
 export default {
-  logoUrl: "https://files.manuscdn.com/user_upload_by_module/session_file/310519664118351007/eoWuyMHAxQddpImw.svg",
+  // Keep branding available when the external session asset is unavailable.
+  logoUrl: "/logo.svg",
 };
