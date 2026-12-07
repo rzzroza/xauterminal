@@ -1,12 +1,37 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  getClientIp,
   hashPassword,
   normalizeUsername,
   validateUsername,
   verifyPassword,
 } from "./localAuth";
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 describe("local account credentials", () => {
+  it("uses the trusted Vercel client IP and ignores client-controlled forwarding headers", () => {
+    vi.stubEnv("VERCEL", "1");
+    expect(
+      getClientIp({
+        headers: {
+          "x-vercel-forwarded-for": "203.0.113.8, 10.0.0.1",
+          "x-forwarded-for": "198.51.100.44",
+        },
+        socket: { remoteAddress: "10.0.0.2" },
+      })
+    ).toBe("203.0.113.8");
+    vi.stubEnv("VERCEL", "0");
+    expect(
+      getClientIp({
+        headers: { "x-forwarded-for": "198.51.100.44" },
+        socket: { remoteAddress: "10.0.0.2" },
+      })
+    ).toBe("10.0.0.2");
+  });
+
   it("normalizes usernames and accepts only the documented characters", () => {
     expect(normalizeUsername("  Andi.Roza  ")).toBe("andi.roza");
     expect(validateUsername("andi.roza")).toBe(true);

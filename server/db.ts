@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import {
@@ -15,6 +15,8 @@ import { ENV } from "./_core/env";
 // the file: it closes idle connections first, so a request after a quiet period
 // does not pick up a connection the server already dropped.
 const IDLE_TIMEOUT_MS = 240_000;
+const AUTH_ATTEMPT_RETENTION_MS = 24 * 60 * 60 * 1000;
+let nextAuthAttemptCleanupAt = 0;
 const CONNECTION_LOST_CODES = new Set([
   "PROTOCOL_CONNECTION_LOST",
   "ECONNRESET",
@@ -218,6 +220,23 @@ export async function consumeAuthAttempt(bucketKey: string, windowMs: number) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
   const now = Date.now();
+  if (now >= nextAuthAttemptCleanupAt) {
+    nextAuthAttemptCleanupAt = now + 60_000;
+    try {
+      await db
+        .delete(authLoginAttempts)
+        .where(
+          lt(
+            authLoginAttempts.windowStartedAt,
+            now - AUTH_ATTEMPT_RETENTION_MS
+          )
+        );
+    } catch (error) {
+      console.warn("[Auth] Failed to prune expired rate-limit buckets", {
+        code: (error as { code?: unknown } | null)?.code ?? "unknown",
+      });
+    }
+  }
   const windowExpired = sql`${authLoginAttempts.windowStartedAt} <= ${now - windowMs}`;
   await db
     .insert(authLoginAttempts)

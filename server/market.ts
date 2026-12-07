@@ -52,6 +52,7 @@ const SPOT_TTL = 20_000;
 const TICK_TTL = 800;
 const CANDLE_TTL = 15_000;
 const LAST_CANDLE_TTL = 2_000;
+const MAX_SPOT_AGE = 120_000;
 /** Retail broker spread model for XAU/USD, in dollars. */
 const BROKER_SPREAD = 0.2;
 
@@ -73,25 +74,29 @@ async function fetchJson<T>(url: string, timeout = 7_000): Promise<T> {
 /** Simple TTL cache with in-flight de-duplication. */
 function cached<T>(ttl: number, loader: () => Promise<T>) {
   let value: T | null = null;
-  let at = 0;
+  let fetchedAt = 0;
   let inflight: Promise<T> | null = null;
-  return async (): Promise<T> => {
+  return async (): Promise<{ value: T; fetchedAt: number; stale: boolean }> => {
     const now = Date.now();
-    if (value !== null && now - at < ttl) return value;
-    if (inflight) return inflight;
-    inflight = loader()
-      .then(v => {
-        value = v;
-        at = Date.now();
-        return v;
-      })
-      .finally(() => {
-        inflight = null;
-      });
+    if (value !== null && now - fetchedAt < ttl)
+      return { value, fetchedAt, stale: false };
+    if (!inflight) {
+      const request = loader()
+        .then(v => {
+          value = v;
+          fetchedAt = Date.now();
+          return v;
+        })
+        .finally(() => {
+          inflight = null;
+        });
+      inflight = request;
+    }
     try {
-      return await inflight;
+      const fresh = await inflight;
+      return { value: fresh, fetchedAt, stale: false };
     } catch (error) {
-      if (value !== null) return value; // stale is better than nothing
+      if (value !== null) return { value, fetchedAt, stale: true };
       throw error;
     }
   };
@@ -154,12 +159,14 @@ export async function getQuote(): Promise<Quote> {
     loadSpot(),
     loadTicker(),
   ]);
-  const ticker =
+  const tickerEntry =
     tickerResult.status === "fulfilled" ? tickerResult.value : null;
-  const spot = spotResult.status === "fulfilled" ? spotResult.value : null;
-  if (!ticker) {
+  const spotEntry = spotResult.status === "fulfilled" ? spotResult.value : null;
+  const ticker = tickerEntry?.value ?? null;
+  const spot = spotEntry?.value ?? null;
+  if (!tickerEntry || !ticker) {
     // Spot-only fallback: a static quote is still better than a blank terminal.
-    if (!spot) throw new Error("Market data unavailable");
+    if (!spotEntry || !spot) throw new Error("Market data unavailable");
     const price = round2(spot.price);
     return {
       symbol: "XAU/USD",
@@ -176,11 +183,22 @@ export async function getQuote(): Promise<Quote> {
       volume: 0,
       spot: price,
       ratio: 1,
-      updatedAt: Date.now(),
+      updatedAt: Math.min(spotEntry.fetchedAt, spot.updatedAt),
       source: "degraded",
     };
   }
-  const ratio = spot ? spot.price / ticker.last : 1;
+  const now = Date.now();
+  const spotCurrent =
+    !!spot &&
+    !!spotEntry &&
+    !spotEntry.stale &&
+    spot.updatedAt <= now + 10_000 &&
+    now - spot.updatedAt <= MAX_SPOT_AGE;
+  const tickerCurrent =
+    !tickerEntry.stale &&
+    ticker.at <= now + 10_000 &&
+    now - ticker.at <= MAX_SPOT_AGE;
+  const ratio = spotCurrent && spot ? spot.price / ticker.last : 1;
   const scale = (n: number) => round2(n * ratio);
   const price = scale(ticker.last);
   const feedSpread = Math.max(0.01, scale(ticker.ask) - scale(ticker.bid));
@@ -200,10 +218,18 @@ export async function getQuote(): Promise<Quote> {
     high: scale(ticker.high),
     low: scale(ticker.low),
     volume: Math.round(ticker.volume),
-    spot: spot ? round2(spot.price) : price,
+    spot: spotCurrent && spot ? round2(spot.price) : price,
     ratio: round6(ratio),
-    updatedAt: Date.now(),
-    source: spot ? "live" : "degraded",
+    updatedAt: Math.min(
+      tickerEntry.fetchedAt,
+      ticker.at,
+      spotCurrent && spotEntry && spot ? spotEntry.fetchedAt : now,
+      spotCurrent && spot ? spot.updatedAt : now
+    ),
+    source:
+      spotCurrent && tickerCurrent && !tickerEntry.stale
+        ? "live"
+        : "degraded",
   };
 }
 
@@ -351,10 +377,24 @@ export async function getCandles(
 
 /** Last price only — used by the chart to keep the forming candle fresh. */
 export async function getLastPrice(): Promise<{ price: number; at: number }> {
-  const t = await loadTicker();
-  const spot = await loadSpot().catch(() => null);
-  const ratio = spot ? spot.price / t.last : 1;
-  return { price: round2(t.last * ratio), at: Date.now() };
+  const tickerEntry = await loadTicker();
+  const spotEntry = await loadSpot().catch(() => null);
+  const t = tickerEntry.value;
+  const spot = spotEntry?.value;
+  const now = Date.now();
+  const spotCurrent =
+    !!spot &&
+    !!spotEntry &&
+    !spotEntry.stale &&
+    spot.updatedAt <= now + 10_000 &&
+    now - spot.updatedAt <= MAX_SPOT_AGE;
+  const ratio = spotCurrent && spot ? spot.price / t.last : 1;
+  const at = Math.min(
+    tickerEntry.fetchedAt,
+    t.at,
+    spotCurrent && spot ? spot.updatedAt : now
+  );
+  return { price: round2(t.last * ratio), at };
 }
 
 function round2(n: number) {

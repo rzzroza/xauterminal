@@ -7,6 +7,7 @@ import { registerAutomationRoutes } from "./automation";
 import { installSecurityMiddleware } from "./security";
 import { registerHealthRoutes } from "./health";
 import { assertProductionConfig } from "./env";
+import { getClientIp } from "./localAuth";
 
 export async function createApiApp() {
   assertProductionConfig();
@@ -20,13 +21,17 @@ export async function createApiApp() {
   const rate = new Map<string, { startedAt: number; count: number }>();
   app.use("/api/trpc", (req, res, next) => {
     const now = Date.now();
-    const key = req.ip || req.socket.remoteAddress || "unknown";
+    const key = getClientIp(req);
     const current = rate.get(key);
     if (!current || now - current.startedAt >= 60_000) {
       rate.set(key, { startedAt: now, count: 1 });
     } else {
       current.count++;
       if (current.count > 180) {
+        res.setHeader(
+          "Retry-After",
+          String(Math.max(1, Math.ceil((current.startedAt + 60_000 - now) / 1000)))
+        );
         res.status(429).json({ error: "Too many requests" });
         return;
       }

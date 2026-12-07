@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_PARAMS,
   buildStrategySignals,
+  calculateBacktestLots,
   type Candle,
 } from "../client/src/lib/engine";
 
@@ -23,6 +24,18 @@ const config = {
   spread: 0,
   commissionPerLot: 0,
 };
+
+describe("backtest position sizing", () => {
+  it("skips a trade when the minimum lot exceeds the selected risk", () => {
+    expect(calculateBacktestLots(100, 0.1, 20)).toBe(0);
+  });
+
+  it("rounds down to the lot step so sizing cannot exceed the risk budget", () => {
+    const lots = calculateBacktestLots(100, 3, 2);
+    expect(lots).toBe(0.01);
+    expect(lots * 2 * 100).toBeLessThanOrEqual(3);
+  });
+});
 
 describe("Liquidity Sweep + MSS engine", () => {
   it("fails closed when there are not enough candles", () => {

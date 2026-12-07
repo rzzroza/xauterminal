@@ -399,6 +399,26 @@ const CONTRACT = 100; // 1 lot XAUUSD = 100 oz -> $100 per $1 move
 const MIN_LOTS = 0.01;
 const MAX_LOTS = 5;
 
+export function calculateBacktestLots(
+  balance: number,
+  riskPct: number,
+  stopDistance: number
+) {
+  if (
+    !Number.isFinite(balance) ||
+    !Number.isFinite(riskPct) ||
+    !Number.isFinite(stopDistance) ||
+    balance <= 0 ||
+    riskPct <= 0 ||
+    stopDistance <= 0
+  ) {
+    return 0;
+  }
+  const rawLots = (balance * (riskPct / 100)) / (stopDistance * CONTRACT);
+  const lots = Math.floor((rawLots + 1e-9) * 100) / 100;
+  return lots < MIN_LOTS ? 0 : Math.min(MAX_LOTS, lots);
+}
+
 export const STRATEGIES: {
   id: StrategyId;
   name: string;
@@ -2592,14 +2612,13 @@ export function simulate(
           )
             tp = pending.target;
         }
-        const riskCash = (balance * params.riskPct) / 100;
-        let lots = riskCash / (rawRisk * CONTRACT);
-        lots = Math.min(
-          MAX_LOTS,
-          Math.max(MIN_LOTS, Math.round(lots * 100) / 100)
+        const lots = calculateBacktestLots(
+          balance,
+          params.riskPct,
+          rawRisk
         );
         const marginNeeded = (lots * CONTRACT * entry) / 100;
-        if (marginNeeded <= balance * 0.9) {
+        if (lots > 0 && marginNeeded <= balance * 0.9) {
           pos = {
             side: pending.side,
             entry,

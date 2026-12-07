@@ -83,18 +83,22 @@ function getRateLimitKey(scope: "login" | "register", ip: string): string {
 }
 
 export function getClientIp(req: {
-  headers: Record<string, unknown>;
+  headers: Record<string, string | string[] | undefined>;
   socket?: { remoteAddress?: string };
 }): string {
-  const vercelForwarded = req.headers["x-vercel-forwarded-for"];
-  const forwarded = req.headers["x-forwarded-for"];
+  const vercelForwarded =
+    process.env.VERCEL === "1"
+      ? req.headers["x-vercel-forwarded-for"]
+      : undefined;
   const candidate =
     typeof vercelForwarded === "string"
       ? vercelForwarded.split(",")[0]
-      : typeof forwarded === "string"
-        ? forwarded.split(",")[0]
+      : Array.isArray(vercelForwarded)
+        ? vercelForwarded[0]
         : req.socket?.remoteAddress;
-  return (candidate ?? "unknown").trim().slice(0, 128) || "unknown";
+  return (candidate ?? req.socket?.remoteAddress ?? "unknown")
+    .trim()
+    .slice(0, 128) || "unknown";
 }
 
 export async function enforceRateLimit(
