@@ -131,6 +131,55 @@ describe("auth local", () => {
     });
   });
 
+  it("turns a wrapped duplicate-key error into a safe username message", async () => {
+    createLocalUser.mockRejectedValue({
+      message: "Failed query: insert into users params: sensitive-hash",
+      cause: { code: "ER_DUP_ENTRY", errno: 1062 },
+    });
+    const { ctx, cookies } = createContext();
+
+    await expect(
+      appRouter.createCaller(ctx).auth.register({
+        username: "Andi.Roza",
+        password: "a-long-test-password",
+      })
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "Username sudah terdaftar. Pilih Masuk untuk memakai akun ini.",
+    });
+    expect(cookies).toHaveLength(0);
+  });
+
+  it("hides raw database errors and parameters from registration responses", async () => {
+    const secret = "database-hash-that-must-not-leak";
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    createLocalUser.mockRejectedValue({
+      message: `Failed query: insert into users params: ${secret}`,
+      cause: { code: "ECONNRESET" },
+    });
+    const { ctx, cookies } = createContext();
+
+    await expect(
+      appRouter.createCaller(ctx).auth.register({
+        username: "Andi.Roza",
+        password: "a-long-test-password",
+      })
+    ).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+      message:
+        "Pendaftaran belum berhasil karena gangguan penyimpanan. Coba lagi nanti atau pilih Masuk jika akun sudah pernah dibuat.",
+    });
+    expect(log).toHaveBeenCalledWith(
+      "[Auth] Local account registration failed",
+      {
+        code: "ECONNRESET",
+      }
+    );
+    expect(log.mock.calls.flat().join(" ")).not.toContain(secret);
+    expect(cookies).toHaveLength(0);
+    log.mockRestore();
+  });
+
   it("logs in with a valid password, tracks the session version, and clears the throttle bucket", async () => {
     const { hashPassword } = await import("./_core/localAuth");
     getUserByUsername.mockResolvedValue({

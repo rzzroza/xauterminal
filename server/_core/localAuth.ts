@@ -154,12 +154,38 @@ export async function createLocalAccount(username: string, password: string) {
       throw new Error("Account record could not be read after creation");
     return user;
   } catch (error) {
-    if ((error as { code?: string } | null)?.code === "ER_DUP_ENTRY") {
+    let cause: unknown = error;
+    let duplicate = false;
+    let databaseCode: string | undefined;
+    const visited = new Set<unknown>();
+    while (cause && typeof cause === "object" && !visited.has(cause)) {
+      visited.add(cause);
+      const record = cause as {
+        code?: unknown;
+        errno?: unknown;
+        cause?: unknown;
+      };
+      if (typeof record.code === "string") databaseCode ??= record.code;
+      if (record.code === "ER_DUP_ENTRY" || Number(record.errno) === 1062) {
+        duplicate = true;
+        break;
+      }
+      cause = record.cause;
+    }
+    if (duplicate) {
       throw new TRPCError({
         code: "CONFLICT",
-        message: "Username sudah digunakan.",
+        message:
+          "Username sudah terdaftar. Pilih Masuk untuk memakai akun ini.",
       });
     }
-    throw error;
+    console.error("[Auth] Local account registration failed", {
+      code: databaseCode ?? "unknown",
+    });
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message:
+        "Pendaftaran belum berhasil karena gangguan penyimpanan. Coba lagi nanti atau pilih Masuk jika akun sudah pernah dibuat.",
+    });
   }
 }
