@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useLocation } from "wouter";
+import { Link } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 
@@ -9,7 +9,6 @@ function destinationFromSearch() {
 }
 
 export default function Login() {
-  const [, setLocation] = useLocation();
   const { user, loading: checkingSession } = useAuth();
   const utils = trpc.useUtils();
   const [mode, setMode] = useState<"login" | "register">("login");
@@ -20,8 +19,21 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
 
   const finishAuth = async () => {
-    await utils.auth.me.invalidate();
-    setLocation(destinationFromSearch());
+    try {
+      await utils.auth.me.invalidate();
+      const session = await utils.auth.me.fetch();
+      if (!session) {
+        setError(
+          "Login diterima, tetapi sesi belum terbaca. Pastikan cookie situs diizinkan, lalu coba lagi di browser utama."
+        );
+        return;
+      }
+      window.location.replace(destinationFromSearch());
+    } catch {
+      setError(
+        "Login diterima, tetapi sesi belum terbaca. Muat ulang halaman ini dan coba lagi di browser utama."
+      );
+    }
   };
   const login = trpc.auth.login.useMutation({
     onSuccess: finishAuth,
@@ -34,8 +46,8 @@ export default function Login() {
   const busy = login.isPending || register.isPending;
 
   useEffect(() => {
-    if (user) setLocation(destinationFromSearch());
-  }, [user, setLocation]);
+    if (user) window.location.replace(destinationFromSearch());
+  }, [user]);
 
   if (checkingSession || user) {
     return (
