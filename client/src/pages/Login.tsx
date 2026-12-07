@@ -5,7 +5,7 @@ import { trpc } from "@/lib/trpc";
 
 function destinationFromSearch() {
   const value = new URLSearchParams(window.location.search).get("next");
-  return value === "/live" || value === "/backtest" ? value : "/";
+  return value === "/backtest" ? value : "/live";
 }
 
 export default function Login() {
