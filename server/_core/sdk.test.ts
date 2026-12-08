@@ -21,6 +21,22 @@ describe("session token versioning", () => {
     });
   });
 
+  it("verifies local-first sessions when MANUS_PROJECT_ID is not configured", async () => {
+    vi.stubEnv("MANUS_PROJECT_ID", "");
+    vi.stubEnv("MANUS_JWT_SECRET", "test-session-secret-32-bytes-minimum");
+
+    const token = await sdk.createSessionToken("local_user_1", {
+      name: "local_user_1",
+      sessionVersion: 3,
+    });
+
+    await expect(sdk.verifySession(token)).resolves.toMatchObject({
+      openId: "local_user_1",
+      appId: "",
+      sessionVersion: 3,
+    });
+  });
+
   it("accepts legacy session payloads as version zero for gradual rollout", async () => {
     vi.stubEnv("MANUS_PROJECT_ID", "xauterminal-test");
     vi.stubEnv("MANUS_JWT_SECRET", "test-session-secret-32-bytes-minimum");

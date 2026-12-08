@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomBytes } from "node:crypto";
 import { openSecret, sealSecret } from "./crypto";
 import {
+  mexcOrderSide,
   mexcSignature,
   parseDirectPositions,
   roundToStep,
@@ -92,6 +93,42 @@ describe("mexc adapter", () => {
       "XAUT_USDT",
       "DOGE_USDT",
     ]);
+  });
+
+  it("reads unrealised P/L from MEXC's unRealizedPnl field and fairPrice as mark", () => {
+    const positions = parseDirectPositions([
+      {
+        symbol: "XAUT_USDT",
+        positionType: 1,
+        holdVol: "10",
+        openAvgPrice: "2400",
+        fairPrice: "2410.5",
+        unRealizedPnl: "1.05",
+      },
+      {
+        symbol: "BTC_USDT",
+        positionType: 2,
+        holdVol: "2",
+        openAvgPrice: "60000",
+        fairPrice: "60500",
+        unRealizedPnl: "-10",
+      },
+    ]);
+    expect(positions[0]).toMatchObject({
+      side: "buy",
+      entryPrice: 2400,
+      markPrice: 2410.5,
+      unrealisedPnl: 1.05,
+    });
+    expect(positions[1]).toMatchObject({ side: "sell", unrealisedPnl: -10 });
+  });
+
+  it("maps order sides to MEXC codes, including reduce-only closes", () => {
+    // 1 open long, 2 close short, 3 open short, 4 close long.
+    expect(mexcOrderSide("buy")).toBe(1);
+    expect(mexcOrderSide("sell")).toBe(3);
+    expect(mexcOrderSide("buy", true)).toBe(2);
+    expect(mexcOrderSide("sell", true)).toBe(4);
   });
 });
 

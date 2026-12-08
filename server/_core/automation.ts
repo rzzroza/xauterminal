@@ -21,6 +21,13 @@ function signatureFor(secret: string, timestamp: string, body: string) {
     .digest("hex");
 }
 
+/** Accept both Unix seconds (10 digits) and Unix milliseconds (13 digits). */
+export function automationTimestampMs(timestamp: string): number {
+  if (!/^\d{10,13}$/.test(timestamp)) return NaN;
+  const value = Number(timestamp);
+  return timestamp.length <= 10 ? value * 1000 : value;
+}
+
 function pruneReplayCache(now: number) {
   for (const [signature, expiresAt] of seenSignatures) {
     if (expiresAt <= now) seenSignatures.delete(signature);
@@ -40,12 +47,11 @@ export function registerAutomationRoutes(app: Express) {
     pruneReplayCache(now);
     const timestamp = req.header("x-automation-timestamp") ?? "";
     const providedSignature = req.header("x-automation-signature") ?? "";
-    const timestampMs = Number(timestamp) * 1000;
+    const timestampMs = automationTimestampMs(timestamp);
     const body = JSON.stringify(req.body ?? {});
     const expectedSignature = signatureFor(secret, timestamp, body);
 
     if (
-      !/^\d{10,13}$/.test(timestamp) ||
       !Number.isFinite(timestampMs) ||
       Math.abs(now - timestampMs) > MAX_CLOCK_SKEW_MS ||
       !safeEqual(providedSignature, expectedSignature) ||

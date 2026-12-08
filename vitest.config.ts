@@ -15,5 +15,10 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["server/**/*.test.ts", "server/**/*.spec.ts"],
+    // Slow CI/Termux hosts need more than the 5s default just to import the
+    // module graph (see server/db.test.ts); raise the budget instead of
+    // flaking whole files.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
   },
 });

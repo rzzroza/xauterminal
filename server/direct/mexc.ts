@@ -193,7 +193,12 @@ const tickerSchema = z.object({
   fairPrice: z.union([z.string(), z.number()]).optional(),
 });
 
-export async function getDirectInstruments(): Promise<DirectInstrument[]> {
+const INSTRUMENT_CACHE_MS = 6_000;
+const INSTRUMENT_STALE_MS = 60_000;
+let instrumentCache: { at: number; value: DirectInstrument[] } | null = null;
+let instrumentInflight: Promise<DirectInstrument[]> | null = null;
+
+async function loadDirectInstruments(): Promise<DirectInstrument[]> {
   const details = await send("GET", "/api/v1/contract/detail");
   const list = z.array(z.unknown()).safeParse(details);
   if (!list.success)
@@ -205,41 +210,70 @@ export async function getDirectInstruments(): Promise<DirectInstrument[]> {
     const parsed = detailSchema.safeParse(item);
     return parsed.success && parsed.data.symbol in SYMBOLS;
   });
-  const results: DirectInstrument[] = [];
-  for (const raw of supported) {
-    const item = detailSchema.parse(raw);
-    let ticker: unknown;
-    try {
-      ticker = await send("GET", "/api/v1/contract/ticker", {
+  // The detail endpoint is limited to 1 request / 5 s. Ticker lookups are
+  // independent, so run them together instead of serially.
+  return Promise.all(
+    supported.map(async raw => {
+      const item = detailSchema.parse(raw);
+      let ticker: unknown;
+      try {
+        ticker = await send("GET", "/api/v1/contract/ticker", {
+          symbol: item.symbol,
+        });
+      } catch {
+        ticker = null;
+      }
+      const price = tickerSchema.safeParse(ticker);
+      return {
         symbol: item.symbol,
-      });
-    } catch {
-      ticker = null;
-    }
-    const price = tickerSchema.safeParse(ticker);
-    results.push({
-      symbol: item.symbol,
-      assetClass: SYMBOLS[item.symbol],
-      status:
-        !item.apiAllowed
-          ? "API_DISABLED"
-          : String(item.state).toLowerCase() === "0" ||
-              String(item.state).toLowerCase() === "enabled"
-            ? "Trading"
-            : String(item.state),
-      tickSize: toNumber(item.priceUnit),
-      contractSize: toNumber(item.contractSize),
-      takerFeeRate: toNumber(item.takerFeeRate),
-      qtyStep: toNumber(item.volUnit),
-      minQty: toNumber(item.minVol),
-      maxQty: toNumber(item.maxVol),
-      bid: price.success ? toNumber(price.data.bid1) : null,
-      ask: price.success ? toNumber(price.data.ask1) : null,
-      last: price.success ? toNumber(price.data.lastPrice) : null,
-      mark: price.success ? toNumber(price.data.fairPrice) : null,
-    });
+        assetClass: SYMBOLS[item.symbol],
+        status:
+          !item.apiAllowed
+            ? "API_DISABLED"
+            : String(item.state).toLowerCase() === "0" ||
+                String(item.state).toLowerCase() === "enabled"
+              ? "Trading"
+              : String(item.state),
+        tickSize: toNumber(item.priceUnit),
+        contractSize: toNumber(item.contractSize),
+        takerFeeRate: toNumber(item.takerFeeRate),
+        qtyStep: toNumber(item.volUnit),
+        minQty: toNumber(item.minVol),
+        maxQty: toNumber(item.maxVol),
+        bid: price.success ? toNumber(price.data.bid1) : null,
+        ask: price.success ? toNumber(price.data.ask1) : null,
+        last: price.success ? toNumber(price.data.lastPrice) : null,
+        mark: price.success ? toNumber(price.data.fairPrice) : null,
+      };
+    })
+  );
+}
+
+export async function getDirectInstruments(): Promise<DirectInstrument[]> {
+  const now = Date.now();
+  if (instrumentCache && now - instrumentCache.at < INSTRUMENT_CACHE_MS) {
+    return instrumentCache.value;
   }
-  return results;
+  if (instrumentInflight) return instrumentInflight;
+  const load = loadDirectInstruments();
+  instrumentInflight = load;
+  try {
+    const value = await load;
+    instrumentCache = { at: Date.now(), value };
+    return value;
+  } catch (error) {
+    // A short provider outage should not blank the market table or block a
+    // spread check when a recent snapshot is still usable.
+    if (
+      instrumentCache &&
+      Date.now() - instrumentCache.at < INSTRUMENT_STALE_MS
+    ) {
+      return instrumentCache.value;
+    }
+    throw error;
+  } finally {
+    instrumentInflight = null;
+  }
 }
 
 const INTERVAL: Record<string, string> = {
@@ -267,6 +301,10 @@ export async function getDirectCandles(
     `/api/v1/contract/kline/${normalizeMexcSymbol(symbol)}`,
     {
       interval: INTERVAL[timeframe] ?? "Min5",
+      // Anchor the window explicitly: without start/end MEXC returns the 2000
+      // bars closest to now, but pinning `end` keeps that guarantee obvious
+      // and stable if the default window ever changes.
+      end: String(Math.floor(Date.now() / 1000)),
     }
   );
   const object = z
@@ -352,13 +390,21 @@ export function parseDirectPositions(result: unknown): DirectPosition[] {
   return parsed.data
     .map(row => {
       const positionType = Number(row.positionType);
+      // MEXC returns `unRealizedPnl` (capital R) on open positions; keep the
+      // documented/legacy spellings as fallbacks so P/L never silently becomes
+      // NaN after an API field rename.
+      const pnl =
+        row.unRealizedPnl ??
+        row.unrealizedPnl ??
+        row.unrealisedPnl ??
+        row.unrealisedProfit;
       return {
         symbol: String(row.symbol),
         side: positionType === 2 ? ("sell" as const) : ("buy" as const),
         size: toNumber(row.holdVol),
         entryPrice: toNumber(row.openAvgPrice),
-        markPrice: toNumber(row.fairPrice),
-        unrealisedPnl: toNumber(row.unrealisedProfit),
+        markPrice: toNumber(row.fairPrice ?? row.markPrice),
+        unrealisedPnl: toNumber(pnl),
         stopLoss: toNumber(row.stopLossPrice) || null,
         takeProfit: toNumber(row.takeProfitPrice) || null,
       };
@@ -396,6 +442,19 @@ export type DirectOrderResult = {
   side: "buy" | "sell";
   qty: number;
 };
+
+/**
+ * MEXC side codes: 1 open long, 2 close short, 3 open short, 4 close long.
+ * A reduce-only buy closes a short; a reduce-only sell closes a long.
+ */
+export function mexcOrderSide(
+  side: "buy" | "sell",
+  reduceOnly = false
+): 1 | 2 | 3 | 4 {
+  if (reduceOnly) return side === "buy" ? 2 : 4;
+  return side === "buy" ? 1 : 3;
+}
+
 export async function placeDirectOrder(
   credentials: MEXCCredentials,
   order: DirectOrderInput
@@ -405,13 +464,7 @@ export async function placeDirectOrder(
     symbol: mexcSymbol,
     price: 0,
     vol: String(order.qty),
-    side: order.reduceOnly
-      ? order.side === "buy"
-        ? 4
-        : 2
-      : order.side === "buy"
-        ? 1
-        : 3,
+    side: mexcOrderSide(order.side, order.reduceOnly),
     type: 5,
     openType: 2,
     externalOid: order.orderLinkId,

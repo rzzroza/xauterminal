@@ -47,11 +47,22 @@ describe("current platform integration", () => {
     );
     expect(appended).toHaveLength(0);
   });
-  it("uses a secure first-party app cookie behind the HTTPS proxy", () => {
+  it("uses a secure first-party app cookie behind HTTPS but not on plain-HTTP localhost", () => {
     expect(COOKIE_NAME).not.toBe("app_session_id");
     expect(
-      getSessionCookieOptions({ protocol: "http", headers: {} } as never)
+      getSessionCookieOptions({ protocol: "https", headers: {} } as never)
     ).toMatchObject({ secure: true, httpOnly: true, sameSite: "lax" });
+    expect(
+      getSessionCookieOptions({
+        protocol: "http",
+        headers: { "x-forwarded-proto": "https" },
+      } as never)
+    ).toMatchObject({ secure: true, httpOnly: true, sameSite: "lax" });
+    // Browsers drop Secure cookies on http://localhost, which would silently
+    // break local login; only mark Secure when the request is really HTTPS.
+    expect(
+      getSessionCookieOptions({ protocol: "http", headers: {} } as never)
+    ).toMatchObject({ secure: false, httpOnly: true, sameSite: "lax" });
   });
   it("binds signed app sessions to this project and accepts an empty display name", async () => {
     vi.stubEnv("MANUS_PROJECT_ID", "project-test");

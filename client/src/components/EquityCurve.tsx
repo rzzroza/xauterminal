@@ -1,14 +1,25 @@
 import {
-  Area,
+  Area as RechartsArea,
   AreaChart,
   CartesianGrid,
-  ReferenceLine,
+  ReferenceLine as RechartsReferenceLine,
   ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
+  Tooltip as RechartsTooltip,
+  XAxis as RechartsXAxis,
+  YAxis as RechartsYAxis,
 } from "recharts";
+import type { ComponentType } from "react";
 import { fmtMoney, fmtTime } from "@/lib/format";
+
+// recharts v2's typings for these four components predate the React 19 JSX
+// types and fail `tsc` (TS2786) even though the components render correctly.
+// Alias them as plain components locally; runtime behavior is unchanged.
+type RechartsComponent = ComponentType<any>;
+const Area = RechartsArea as unknown as RechartsComponent;
+const ReferenceLine = RechartsReferenceLine as unknown as RechartsComponent;
+const Tooltip = RechartsTooltip as unknown as RechartsComponent;
+const XAxis = RechartsXAxis as unknown as RechartsComponent;
+const YAxis = RechartsYAxis as unknown as RechartsComponent;
 
 type Point = { i: number; t: number; eq: number };
 

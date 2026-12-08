@@ -1706,8 +1706,11 @@ function buildStrategySignals(candles, cfg) {
 }
 
 // server/_core/cookies.ts
-function getSessionCookieOptions(_req) {
-  return { httpOnly: true, path: "/", sameSite: "lax", secure: true };
+function getSessionCookieOptions(req) {
+  const forwarded = req.headers?.["x-forwarded-proto"];
+  const forwardedProto = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(",")[0]?.trim();
+  const secure = req.secure === true || req.protocol === "https" || forwardedProto === "https";
+  return { httpOnly: true, path: "/", sameSite: "lax", secure };
 }
 
 // shared/_core/errors.ts
@@ -1893,6 +1896,24 @@ var directOrderLogs = mysqlTable(
 );
 
 // server/_core/env.ts
+import { randomBytes } from "node:crypto";
+var devFallbackSecret = null;
+var warnedAboutDevSecret = false;
+function sessionSigningSecret() {
+  const configured = process.env.MANUS_JWT_SECRET ?? "";
+  if (configured) return configured;
+  if (process.env.NODE_ENV === "production") return "";
+  if (!devFallbackSecret) {
+    devFallbackSecret = randomBytes(32).toString("base64url");
+    if (!warnedAboutDevSecret) {
+      warnedAboutDevSecret = true;
+      console.warn(
+        "[Auth] MANUS_JWT_SECRET is not set; using an ephemeral development secret. Sessions reset on restart."
+      );
+    }
+  }
+  return devFallbackSecret;
+}
 var ENV = {
   // Legacy OAuth modules remain isolated and are no longer registered by the API.
   get appId() {
@@ -1953,22 +1974,26 @@ function productionConfigIssues(env = process.env) {
       issues.push("DATABASE_URL must be a valid MySQL URL");
     }
   }
+  if (Buffer.byteLength(env.MANUS_JWT_SECRET ?? "") < 32) {
+    issues.push("MANUS_JWT_SECRET must contain at least 32 bytes");
+  }
   if (env.AUTO_TRADE_WORKER_ENABLED === "true" && env.AUTO_TRADE_PERSISTENT_RUNTIME !== "true") {
     issues.push(
       "AUTO_TRADE_WORKER_ENABLED requires AUTO_TRADE_PERSISTENT_RUNTIME=true"
     );
   }
-  if (!env.AUTOMATION_SECRET || Buffer.byteLength(env.AUTOMATION_SECRET) < 32) {
+  const liveEnabled = env.DIRECT_LIVE_ENABLED === "true";
+  const automationSecret = env.AUTOMATION_SECRET ?? "";
+  if ((automationSecret || liveEnabled) && Buffer.byteLength(automationSecret) < 32) {
     issues.push(
-      "AUTOMATION_SECRET must contain at least 32 bytes for the scheduler endpoint"
+      liveEnabled ? "AUTOMATION_SECRET must contain at least 32 bytes when live trading is enabled" : "AUTOMATION_SECRET must contain at least 32 bytes when configured"
     );
   }
-  if (env.DIRECT_LIVE_ENABLED === "true") {
-    const key = env.EXCHANGE_ENCRYPTION_KEY ?? "";
-    if (Buffer.from(key, "base64").length !== 32)
-      issues.push(
-        "EXCHANGE_ENCRYPTION_KEY must be a Base64-encoded 32-byte key"
-      );
+  const exchangeKey = env.EXCHANGE_ENCRYPTION_KEY ?? "";
+  if ((liveEnabled || exchangeKey) && Buffer.from(exchangeKey, "base64").length !== 32) {
+    issues.push(
+      "EXCHANGE_ENCRYPTION_KEY must be a Base64-encoded 32-byte key"
+    );
   }
   return issues;
 }
@@ -2300,7 +2325,7 @@ var SDKServer = class {
     return new Map(Object.entries(parsed));
   }
   getSessionSecret() {
-    const secret = ENV.cookieSecret;
+    const secret = sessionSigningSecret();
     if (!secret) throw new Error("Session signing is unavailable");
     return new TextEncoder().encode(secret);
   }
@@ -2344,7 +2369,9 @@ var SDKServer = class {
       });
       const { openId, appId, name } = payload;
       const sessionVersion = Number(payload.sessionVersion ?? 0);
-      if (!isNonEmptyString(openId) || !isNonEmptyString(appId) || appId !== ENV.appId || typeof name !== "string" || !Number.isSafeInteger(sessionVersion) || sessionVersion < 0) {
+      if (!isNonEmptyString(openId) || // Local-first deployments may not configure MANUS_PROJECT_ID. In that
+      // case the session carries an empty appId and must still verify.
+      typeof appId !== "string" || appId !== ENV.appId || typeof name !== "string" || !Number.isSafeInteger(sessionVersion) || sessionVersion < 0) {
         console.warn("[Auth] Session payload missing required fields");
         return null;
       }
@@ -2462,7 +2489,7 @@ var sdk = new SDKServer();
 // server/_core/localAuth.ts
 import {
   createHmac,
-  randomBytes,
+  randomBytes as randomBytes2,
   randomUUID,
   scrypt as scryptCallback,
   timingSafeEqual
@@ -2500,7 +2527,7 @@ function validateUsername(value) {
   return /^[a-z0-9][a-z0-9._-]{2,31}$/.test(value);
 }
 async function hashPassword(password) {
-  const salt = randomBytes(16);
+  const salt = randomBytes2(16);
   const hash = await deriveKey(password, salt);
   return `scrypt$${SCRYPT_N}$${SCRYPT_R}$${SCRYPT_P}$${salt.toString("hex")}$${hash.toString("hex")}`;
 }
@@ -2517,12 +2544,13 @@ async function verifyPassword(password, encoded) {
   return timingSafeEqual(actual, expected);
 }
 function getRateLimitKey(scope, ip) {
-  if (!ENV.cookieSecret) throw new Error("Session signing is unavailable");
-  return createHmac("sha256", ENV.cookieSecret).update(`${scope}:${ip}`).digest("hex");
+  const secret = sessionSigningSecret();
+  if (!secret) throw new Error("Session signing is unavailable");
+  return createHmac("sha256", secret).update(`${scope}:${ip}`).digest("hex");
 }
 function getClientIp(req) {
-  const vercelForwarded = process.env.VERCEL === "1" ? req.headers["x-vercel-forwarded-for"] : void 0;
-  const candidate = typeof vercelForwarded === "string" ? vercelForwarded.split(",")[0] : Array.isArray(vercelForwarded) ? vercelForwarded[0] : req.socket?.remoteAddress;
+  const forwarded = process.env.VERCEL === "1" ? req.headers["x-vercel-forwarded-for"] : process.env.TRUST_PROXY === "true" ? req.headers["x-forwarded-for"] : void 0;
+  const candidate = typeof forwarded === "string" ? forwarded.split(",")[0] : Array.isArray(forwarded) ? forwarded[0] : req.socket?.remoteAddress;
   return (candidate ?? req.socket?.remoteAddress ?? "unknown").trim().slice(0, 128) || "unknown";
 }
 async function enforceRateLimit(scope, ip) {
@@ -3051,7 +3079,11 @@ var tickerSchema = z.object({
   lastPrice: z.union([z.string(), z.number()]).optional(),
   fairPrice: z.union([z.string(), z.number()]).optional()
 });
-async function getDirectInstruments() {
+var INSTRUMENT_CACHE_MS = 6e3;
+var INSTRUMENT_STALE_MS = 6e4;
+var instrumentCache = null;
+var instrumentInflight = null;
+async function loadDirectInstruments() {
   const details = await send("GET", "/api/v1/contract/detail");
   const list = z.array(z.unknown()).safeParse(details);
   if (!list.success)
@@ -3063,35 +3095,56 @@ async function getDirectInstruments() {
     const parsed = detailSchema.safeParse(item);
     return parsed.success && parsed.data.symbol in SYMBOLS;
   });
-  const results = [];
-  for (const raw of supported) {
-    const item = detailSchema.parse(raw);
-    let ticker;
-    try {
-      ticker = await send("GET", "/api/v1/contract/ticker", {
-        symbol: item.symbol
-      });
-    } catch {
-      ticker = null;
-    }
-    const price = tickerSchema.safeParse(ticker);
-    results.push({
-      symbol: item.symbol,
-      assetClass: SYMBOLS[item.symbol],
-      status: !item.apiAllowed ? "API_DISABLED" : String(item.state).toLowerCase() === "0" || String(item.state).toLowerCase() === "enabled" ? "Trading" : String(item.state),
-      tickSize: toNumber(item.priceUnit),
-      contractSize: toNumber(item.contractSize),
-      takerFeeRate: toNumber(item.takerFeeRate),
-      qtyStep: toNumber(item.volUnit),
-      minQty: toNumber(item.minVol),
-      maxQty: toNumber(item.maxVol),
-      bid: price.success ? toNumber(price.data.bid1) : null,
-      ask: price.success ? toNumber(price.data.ask1) : null,
-      last: price.success ? toNumber(price.data.lastPrice) : null,
-      mark: price.success ? toNumber(price.data.fairPrice) : null
-    });
+  return Promise.all(
+    supported.map(async (raw) => {
+      const item = detailSchema.parse(raw);
+      let ticker;
+      try {
+        ticker = await send("GET", "/api/v1/contract/ticker", {
+          symbol: item.symbol
+        });
+      } catch {
+        ticker = null;
+      }
+      const price = tickerSchema.safeParse(ticker);
+      return {
+        symbol: item.symbol,
+        assetClass: SYMBOLS[item.symbol],
+        status: !item.apiAllowed ? "API_DISABLED" : String(item.state).toLowerCase() === "0" || String(item.state).toLowerCase() === "enabled" ? "Trading" : String(item.state),
+        tickSize: toNumber(item.priceUnit),
+        contractSize: toNumber(item.contractSize),
+        takerFeeRate: toNumber(item.takerFeeRate),
+        qtyStep: toNumber(item.volUnit),
+        minQty: toNumber(item.minVol),
+        maxQty: toNumber(item.maxVol),
+        bid: price.success ? toNumber(price.data.bid1) : null,
+        ask: price.success ? toNumber(price.data.ask1) : null,
+        last: price.success ? toNumber(price.data.lastPrice) : null,
+        mark: price.success ? toNumber(price.data.fairPrice) : null
+      };
+    })
+  );
+}
+async function getDirectInstruments() {
+  const now = Date.now();
+  if (instrumentCache && now - instrumentCache.at < INSTRUMENT_CACHE_MS) {
+    return instrumentCache.value;
   }
-  return results;
+  if (instrumentInflight) return instrumentInflight;
+  const load = loadDirectInstruments();
+  instrumentInflight = load;
+  try {
+    const value = await load;
+    instrumentCache = { at: Date.now(), value };
+    return value;
+  } catch (error) {
+    if (instrumentCache && Date.now() - instrumentCache.at < INSTRUMENT_STALE_MS) {
+      return instrumentCache.value;
+    }
+    throw error;
+  } finally {
+    instrumentInflight = null;
+  }
 }
 var INTERVAL = {
   "1m": "Min1",
@@ -3104,7 +3157,11 @@ async function getDirectCandles(symbol, timeframe, limit = 240) {
     "GET",
     `/api/v1/contract/kline/${normalizeMexcSymbol(symbol)}`,
     {
-      interval: INTERVAL[timeframe] ?? "Min5"
+      interval: INTERVAL[timeframe] ?? "Min5",
+      // Anchor the window explicitly: without start/end MEXC returns the 2000
+      // bars closest to now, but pinning `end` keeps that guarantee obvious
+      // and stable if the default window ever changes.
+      end: String(Math.floor(Date.now() / 1e3))
     }
   );
   const object = z.object({
@@ -3161,13 +3218,14 @@ function parseDirectPositions(result) {
     );
   return parsed.data.map((row) => {
     const positionType = Number(row.positionType);
+    const pnl = row.unRealizedPnl ?? row.unrealizedPnl ?? row.unrealisedPnl ?? row.unrealisedProfit;
     return {
       symbol: String(row.symbol),
       side: positionType === 2 ? "sell" : "buy",
       size: toNumber(row.holdVol),
       entryPrice: toNumber(row.openAvgPrice),
-      markPrice: toNumber(row.fairPrice),
-      unrealisedPnl: toNumber(row.unrealisedProfit),
+      markPrice: toNumber(row.fairPrice ?? row.markPrice),
+      unrealisedPnl: toNumber(pnl),
       stopLoss: toNumber(row.stopLossPrice) || null,
       takeProfit: toNumber(row.takeProfitPrice) || null
     };
@@ -3183,13 +3241,17 @@ async function getDirectPositions(credentials, symbol) {
   );
   return parseDirectPositions(result);
 }
+function mexcOrderSide(side, reduceOnly = false) {
+  if (reduceOnly) return side === "buy" ? 2 : 4;
+  return side === "buy" ? 1 : 3;
+}
 async function placeDirectOrder(credentials, order) {
   const mexcSymbol = normalizeMexcSymbol(order.symbol);
   const body = {
     symbol: mexcSymbol,
     price: 0,
     vol: String(order.qty),
-    side: order.reduceOnly ? order.side === "buy" ? 4 : 2 : order.side === "buy" ? 1 : 3,
+    side: mexcOrderSide(order.side, order.reduceOnly),
     type: 5,
     openType: 2,
     externalOid: order.orderLinkId,
@@ -3233,7 +3295,7 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
-  randomBytes as randomBytes2
+  randomBytes as randomBytes3
 } from "node:crypto";
 var VERSION = "v1";
 var SecretBoxError = class extends Error {
@@ -3261,7 +3323,7 @@ function encryptionKey() {
   return key;
 }
 function sealSecret(plain, associatedData) {
-  const iv = randomBytes2(12);
+  const iv = randomBytes3(12);
   const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);
   cipher.setAAD(Buffer.from(associatedData, "utf8"));
   const encrypted = Buffer.concat([
@@ -4604,6 +4666,11 @@ function safeEqual(left, right) {
 function signatureFor(secret, timestamp2, body) {
   return createHmac3("sha256", secret).update(`${timestamp2}.${body}`, "utf8").digest("hex");
 }
+function automationTimestampMs(timestamp2) {
+  if (!/^\d{10,13}$/.test(timestamp2)) return NaN;
+  const value = Number(timestamp2);
+  return timestamp2.length <= 10 ? value * 1e3 : value;
+}
 function pruneReplayCache(now) {
   for (const [signature, expiresAt] of seenSignatures) {
     if (expiresAt <= now) seenSignatures.delete(signature);
@@ -4620,10 +4687,10 @@ function registerAutomationRoutes(app) {
     pruneReplayCache(now);
     const timestamp2 = req.header("x-automation-timestamp") ?? "";
     const providedSignature = req.header("x-automation-signature") ?? "";
-    const timestampMs = Number(timestamp2) * 1e3;
+    const timestampMs = automationTimestampMs(timestamp2);
     const body = JSON.stringify(req.body ?? {});
     const expectedSignature = signatureFor(secret, timestamp2, body);
-    if (!/^\d{10,13}$/.test(timestamp2) || !Number.isFinite(timestampMs) || Math.abs(now - timestampMs) > MAX_CLOCK_SKEW_MS || !safeEqual(providedSignature, expectedSignature) || seenSignatures.has(providedSignature)) {
+    if (!Number.isFinite(timestampMs) || Math.abs(now - timestampMs) > MAX_CLOCK_SKEW_MS || !safeEqual(providedSignature, expectedSignature) || seenSignatures.has(providedSignature)) {
       res.status(401).json({ ok: false, error: "unauthorized" });
       return;
     }

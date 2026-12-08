@@ -77,7 +77,7 @@ describe("health routes", () => {
     expect(checkDatabase).not.toHaveBeenCalled();
     expect(errorLog).toHaveBeenCalledWith(
       "[Readiness] Production configuration invalid:",
-      expect.arrayContaining([expect.stringContaining("AUTOMATION_SECRET")])
+      expect.arrayContaining([expect.stringContaining("MANUS_JWT_SECRET")])
     );
   });
 

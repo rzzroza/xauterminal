@@ -37,6 +37,9 @@ function readHandoff(): {
   strategy: StrategyId;
   timeframe: Timeframe;
   params: StrategyParams;
+  bars: number;
+  spread: number;
+  commissionPerLot: number;
 } | null {
   try {
     const raw = localStorage.getItem(HANDOFF_KEY);
@@ -45,6 +48,9 @@ function readHandoff(): {
       strategy?: unknown;
       interval?: unknown;
       params?: Partial<StrategyParams>;
+      bars?: unknown;
+      spread?: unknown;
+      commissionPerLot?: unknown;
     };
     if (
       !isStrategy(parsed.strategy) ||
@@ -52,10 +58,17 @@ function readHandoff(): {
       !parsed.params
     )
       return null;
+    const numeric = (value: unknown, fallback: number) => {
+      const number = Number(value);
+      return Number.isFinite(number) ? number : fallback;
+    };
     return {
       strategy: parsed.strategy,
       timeframe: parsed.interval,
       params: normalizeParams({ ...DEFAULT_PARAMS, ...parsed.params }),
+      bars: Math.min(1_000, Math.max(60, Math.round(numeric(parsed.bars, 240)))),
+      spread: Math.max(0, numeric(parsed.spread, 0)),
+      commissionPerLot: Math.max(0, numeric(parsed.commissionPerLot, 0)),
     };
   } catch {
     return null;
@@ -70,6 +83,9 @@ export default function DirectTrading() {
   const [timeframe, setTimeframe] = useState<Timeframe>("5m");
   const [strategy, setStrategy] = useState<StrategyId>("orderflow");
   const [params, setParams] = useState<StrategyParams>(DEFAULT_PARAMS);
+  const [bars, setBars] = useState(240);
+  const [spread, setSpread] = useState(0);
+  const [commissionPerLot, setCommissionPerLot] = useState(0);
   const [handoff, setHandoff] = useState(false);
   const [riskPct, setRiskPct] = useState("0.5");
   const [dailyLossPct, setDailyLossPct] = useState("3");
@@ -87,27 +103,30 @@ export default function DirectTrading() {
     setStrategy(saved.strategy);
     setTimeframe(saved.timeframe);
     setParams(saved.params);
+    setBars(saved.bars);
+    setSpread(saved.spread);
+    setCommissionPerLot(saved.commissionPerLot);
     setHandoff(true);
     localStorage.removeItem(HANDOFF_KEY);
   }, []);
 
   const overview = trpc.direct.overview.useQuery(undefined, {
-    enabled: false,
     refetchInterval: 5_000,
+    refetchOnWindowFocus: false,
     retry: false,
   });
   const market = trpc.direct.market.useQuery(undefined, {
-    enabled: true,
     refetchInterval: 5_000,
+    refetchOnWindowFocus: false,
     retry: false,
   });
   const logs = trpc.direct.logs.useQuery(undefined, {
-    enabled: false,
     refetchInterval: 10_000,
+    refetchOnWindowFocus: false,
   });
   const autoStatus = trpc.direct.autoStatus.useQuery(undefined, {
-    enabled: false,
     refetchInterval: 5_000,
+    refetchOnWindowFocus: false,
   });
 
   const connect = trpc.direct.connect.useMutation({
@@ -188,10 +207,10 @@ export default function DirectTrading() {
         strategy,
         params,
         interval: timeframe,
-        bars: 240,
+        bars,
         balance: balance?.equity ?? 1_000,
-        spread: 0,
-        commissionPerLot: 0,
+        spread,
+        commissionPerLot,
       },
       maxSpread: instrument
         ? Math.max(1, (instrument.ask ?? 0) - (instrument.bid ?? 0)) * 2
@@ -199,7 +218,7 @@ export default function DirectTrading() {
       maxPositions: Math.max(1, Math.min(10, Number(maxPositions) || 1)),
       dailyLossPct: Math.max(0, Math.min(100, Number(dailyLossPct) || 0)),
       riskPct: Math.max(0.1, Math.min(10, Number(riskPct) || 0.5)),
-      candleLimit: 240,
+      candleLimit: bars,
     });
   };
 

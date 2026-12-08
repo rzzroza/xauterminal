@@ -11,7 +11,7 @@ import type { Request } from "express";
 import { SignJWT, jwtVerify } from "jose";
 import type { User } from "../../drizzle/schema";
 import * as db from "../db";
-import { ENV } from "./env";
+import { ENV, sessionSigningSecret } from "./env";
 import type {
   ExchangeTokenRequest,
   ExchangeTokenResponse,
@@ -157,7 +157,7 @@ class SDKServer {
   }
 
   private getSessionSecret() {
-    const secret = ENV.cookieSecret;
+    const secret = sessionSigningSecret();
     if (!secret) throw new Error("Session signing is unavailable");
     return new TextEncoder().encode(secret);
   }
@@ -230,7 +230,9 @@ class SDKServer {
 
       if (
         !isNonEmptyString(openId) ||
-        !isNonEmptyString(appId) ||
+        // Local-first deployments may not configure MANUS_PROJECT_ID. In that
+        // case the session carries an empty appId and must still verify.
+        typeof appId !== "string" ||
         appId !== ENV.appId ||
         typeof name !== "string" ||
         !Number.isSafeInteger(sessionVersion) ||

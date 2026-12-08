@@ -32,6 +32,18 @@ describe("local account credentials", () => {
     ).toBe("10.0.0.2");
   });
 
+  it("honours X-Forwarded-For only behind an explicitly trusted proxy", () => {
+    const req = {
+      headers: { "x-forwarded-for": "198.51.100.44, 10.0.0.1" },
+      socket: { remoteAddress: "10.0.0.2" },
+    };
+    vi.stubEnv("VERCEL", "0");
+    vi.stubEnv("TRUST_PROXY", "true");
+    expect(getClientIp(req)).toBe("198.51.100.44");
+    vi.stubEnv("TRUST_PROXY", "false");
+    expect(getClientIp(req)).toBe("10.0.0.2");
+  });
+
   it("normalizes usernames and accepts only the documented characters", () => {
     expect(normalizeUsername("  Andi.Roza  ")).toBe("andi.roza");
     expect(validateUsername("andi.roza")).toBe(true);

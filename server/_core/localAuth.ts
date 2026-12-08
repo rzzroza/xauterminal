@@ -6,7 +6,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { ENV } from "./env";
+import { sessionSigningSecret } from "./env";
 import * as db from "../db";
 
 const SCRYPT_N = 1 << 15;
@@ -76,8 +76,9 @@ export async function verifyPassword(
 }
 
 function getRateLimitKey(scope: "login" | "register", ip: string): string {
-  if (!ENV.cookieSecret) throw new Error("Session signing is unavailable");
-  return createHmac("sha256", ENV.cookieSecret)
+  const secret = sessionSigningSecret();
+  if (!secret) throw new Error("Session signing is unavailable");
+  return createHmac("sha256", secret)
     .update(`${scope}:${ip}`)
     .digest("hex");
 }
@@ -86,15 +87,20 @@ export function getClientIp(req: {
   headers: Record<string, string | string[] | undefined>;
   socket?: { remoteAddress?: string };
 }): string {
-  const vercelForwarded =
+  // Never trust client-supplied forwarding headers unless the deployment is
+  // known to sit behind a proxy that overwrites them. Vercel does; self-hosted
+  // installations must opt in with TRUST_PROXY=true.
+  const forwarded =
     process.env.VERCEL === "1"
       ? req.headers["x-vercel-forwarded-for"]
-      : undefined;
+      : process.env.TRUST_PROXY === "true"
+        ? req.headers["x-forwarded-for"]
+        : undefined;
   const candidate =
-    typeof vercelForwarded === "string"
-      ? vercelForwarded.split(",")[0]
-      : Array.isArray(vercelForwarded)
-        ? vercelForwarded[0]
+    typeof forwarded === "string"
+      ? forwarded.split(",")[0]
+      : Array.isArray(forwarded)
+        ? forwarded[0]
         : req.socket?.remoteAddress;
   return (candidate ?? req.socket?.remoteAddress ?? "unknown")
     .trim()

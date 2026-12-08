@@ -6,6 +6,8 @@ import {
   useState,
 } from "react";
 import { toast } from "sonner";
+import { Link } from "wouter";
+import { useAuth } from "@/_core/hooks/useAuth";
 import CandleChart, { type ChartMarker } from "@/components/CandleChart";
 import EquityCurve from "@/components/EquityCurve";
 import TerminalShell from "@/components/TerminalShell";
@@ -107,6 +109,7 @@ function TextField({
 export default function Backtest() {
   const clientId = useClientId();
   const utils = trpc.useUtils();
+  const { user, loading: authLoading } = useAuth();
 
   const [strategy, setStrategy] = useState<StrategyId>("orderflow");
   const [paramText, setParamText] = useState<ParamText>(initialText);
@@ -148,7 +151,12 @@ export default function Backtest() {
 
   const runsQuery = trpc.backtest.listRuns.useQuery(
     { clientId },
-    { enabled: false, refetchOnWindowFocus: false, retry: 1 }
+    {
+      // The vault is per account; avoid a guaranteed 401 for anonymous use.
+      enabled: Boolean(user),
+      refetchOnWindowFocus: false,
+      retry: 1,
+    }
   );
   const saveRun = trpc.backtest.saveRun.useMutation({
     onSuccess: () => {
@@ -715,9 +723,23 @@ export default function Backtest() {
                       >
                         Gunakan di Live
                       </button>
-                      <span className="btn-ghost inline-flex cursor-not-allowed px-2 py-1 opacity-40">
-                        Penyimpanan histori dikunci
-                      </span>
+                      {user ? (
+                        <button
+                          type="button"
+                          onClick={save}
+                          disabled={saving}
+                          className="btn-amber min-h-11 px-2 py-1 disabled:opacity-50"
+                        >
+                          {saving ? "Menyimpan…" : "Simpan ke vault"}
+                        </button>
+                      ) : (
+                        <Link
+                          href="/login?next=%2Fbacktest"
+                          className="btn-ghost inline-flex min-h-11 items-center px-2 py-1"
+                        >
+                          Masuk untuk menyimpan
+                        </Link>
+                      )}
                     </div>
                   }
                 >
@@ -828,6 +850,20 @@ export default function Backtest() {
             meta="Trade Vault"
             bodyClassName="divide-y divide-[var(--hair)]"
           >
+            {!authLoading && !user && (
+              <div className="flex flex-wrap items-center gap-2 px-3 py-4 text-[11px] text-[var(--muted-foreground)]">
+                <span>
+                  Trade Vault menyimpan run per akun. Masuk untuk memuat
+                  histori.
+                </span>
+                <Link
+                  href="/login?next=%2Fbacktest"
+                  className="btn-ghost inline-flex min-h-11 items-center px-2 py-1"
+                >
+                  Masuk
+                </Link>
+              </div>
+            )}
             {runsQuery.isLoading && (
               <p className="px-3 py-4 text-[11px] text-[var(--muted-foreground)]">
                 Memuat…

@@ -1,4 +1,29 @@
 // Runtime configuration for the public XAU//TERM deployment.
+import { randomBytes } from "node:crypto";
+
+let devFallbackSecret: string | null = null;
+let warnedAboutDevSecret = false;
+
+/**
+ * Session-signing secret. Production must set MANUS_JWT_SECRET; development
+ * gets an ephemeral secret so `pnpm dev` works before any env file exists.
+ */
+export function sessionSigningSecret(): string {
+  const configured = process.env.MANUS_JWT_SECRET ?? "";
+  if (configured) return configured;
+  if (process.env.NODE_ENV === "production") return "";
+  if (!devFallbackSecret) {
+    devFallbackSecret = randomBytes(32).toString("base64url");
+    if (!warnedAboutDevSecret) {
+      warnedAboutDevSecret = true;
+      console.warn(
+        "[Auth] MANUS_JWT_SECRET is not set; using an ephemeral development secret. Sessions reset on restart."
+      );
+    }
+  }
+  return devFallbackSecret;
+}
+
 export const ENV = {
   // Legacy OAuth modules remain isolated and are no longer registered by the API.
   get appId() {
@@ -60,6 +85,9 @@ export function productionConfigIssues(env: NodeJS.ProcessEnv = process.env) {
       issues.push("DATABASE_URL must be a valid MySQL URL");
     }
   }
+  if (Buffer.byteLength(env.MANUS_JWT_SECRET ?? "") < 32) {
+    issues.push("MANUS_JWT_SECRET must contain at least 32 bytes");
+  }
   if (
     env.AUTO_TRADE_WORKER_ENABLED === "true" &&
     env.AUTO_TRADE_PERSISTENT_RUNTIME !== "true"
@@ -68,20 +96,26 @@ export function productionConfigIssues(env: NodeJS.ProcessEnv = process.env) {
       "AUTO_TRADE_WORKER_ENABLED requires AUTO_TRADE_PERSISTENT_RUNTIME=true"
     );
   }
+  const liveEnabled = env.DIRECT_LIVE_ENABLED === "true";
+  const automationSecret = env.AUTOMATION_SECRET ?? "";
   if (
-    !env.AUTOMATION_SECRET ||
-    Buffer.byteLength(env.AUTOMATION_SECRET) < 32
+    (automationSecret || liveEnabled) &&
+    Buffer.byteLength(automationSecret) < 32
   ) {
     issues.push(
-      "AUTOMATION_SECRET must contain at least 32 bytes for the scheduler endpoint"
+      liveEnabled
+        ? "AUTOMATION_SECRET must contain at least 32 bytes when live trading is enabled"
+        : "AUTOMATION_SECRET must contain at least 32 bytes when configured"
     );
   }
-  if (env.DIRECT_LIVE_ENABLED === "true") {
-    const key = env.EXCHANGE_ENCRYPTION_KEY ?? "";
-    if (Buffer.from(key, "base64").length !== 32)
-      issues.push(
-        "EXCHANGE_ENCRYPTION_KEY must be a Base64-encoded 32-byte key"
-      );
+  const exchangeKey = env.EXCHANGE_ENCRYPTION_KEY ?? "";
+  if (
+    (liveEnabled || exchangeKey) &&
+    Buffer.from(exchangeKey, "base64").length !== 32
+  ) {
+    issues.push(
+      "EXCHANGE_ENCRYPTION_KEY must be a Base64-encoded 32-byte key"
+    );
   }
   return issues;
 }
