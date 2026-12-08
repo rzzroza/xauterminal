@@ -110,8 +110,19 @@ async function send(
       signal: controller.signal,
     });
     if (!response.ok) {
+      // Surface MEXC's own error code/message so auth/permission/parameter
+      // failures are diagnosable instead of a bare HTTP status string.
+      let detail = "";
+      try {
+        const parsedError = envelope.safeParse(await response.json());
+        if (parsedError.success) {
+          detail = ` kode=${parsedError.data.code} (${parsedError.data.message ?? "unknown"})`;
+        }
+      } catch {
+        detail = await response.text().catch(() => "");
+      }
       throw new MEXCError(
-        `MEXC menolak request (HTTP ${response.status}).`,
+        `MEXC menolak request (HTTP ${response.status}).${detail}`,
         `MEXC_HTTP_${response.status}`
       );
     }
