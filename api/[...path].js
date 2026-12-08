@@ -10,7 +10,6 @@ var SESSION_TTL_MS = 1e3 * 60 * 60 * 12;
 var AXIOS_TIMEOUT_MS = 3e4;
 var UNAUTHED_ERR_MSG = "Please login (10001)";
 var NOT_ADMIN_ERR_MSG = "You do not have required permission (10002)";
-var OAUTH_STATE_COOKIE = "__Host-oauth_state";
 var decodeOAuthState = (state) => {
   let decoded;
   try {
@@ -26,794 +25,9 @@ var decodeOAuthState = (state) => {
   return { redirectUri: decoded };
 };
 
-// server/_core/oauth.ts
-import { parse as parseCookieHeader2 } from "cookie";
-
-// server/db.ts
-import { and, desc, eq, sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/mysql2";
-import mysql from "mysql2/promise";
-
-// drizzle/schema.ts
-import {
-  bigint,
-  boolean,
-  double,
-  index,
-  int,
-  mediumtext,
-  mysqlEnum,
-  mysqlTable,
-  text,
-  timestamp,
-  uniqueIndex,
-  varchar
-} from "drizzle-orm/mysql-core";
-var users = mysqlTable("users", {
-  /**
-   * Surrogate primary key. Auto-incremented numeric value managed by the database.
-   * Use this for relations between users.
-   */
-  id: int("id").autoincrement().primaryKey(),
-  /** Manus OAuth identifier (openId) returned from the OAuth callback. Unique per user. */
-  openId: varchar("openId", { length: 64 }).notNull().unique(),
-  name: text("name"),
-  email: varchar("email", { length: 320 }),
-  loginMethod: varchar("loginMethod", { length: 64 }),
-  role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
-  sessionVersion: int("sessionVersion").default(0).notNull(),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-  lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull()
-});
-var terminalStates = mysqlTable(
-  "terminal_states",
-  {
-    id: int("id").autoincrement().primaryKey(),
-    clientId: varchar("clientId", { length: 64 }).notNull().unique(),
-    state: mediumtext("state").notNull(),
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull()
-  },
-  (table) => [index("terminal_states_client_idx").on(table.clientId)]
-);
-var backtestRuns = mysqlTable(
-  "backtest_runs",
-  {
-    id: int("id").autoincrement().primaryKey(),
-    clientId: varchar("clientId", { length: 64 }).notNull(),
-    strategy: varchar("strategy", { length: 48 }).notNull(),
-    strategyLabel: varchar("strategyLabel", { length: 96 }).notNull(),
-    timeframe: varchar("timeframe", { length: 8 }).notNull(),
-    bars: int("bars").notNull(),
-    params: mediumtext("params").notNull(),
-    metrics: mediumtext("metrics").notNull(),
-    trades: mediumtext("trades").notNull(),
-    equity: mediumtext("equity").notNull(),
-    netProfit: int("netProfit").notNull().default(0),
-    winRate: int("winRate").notNull().default(0),
-    createdAt: timestamp("createdAt").defaultNow().notNull()
-  },
-  (table) => [
-    index("backtest_runs_client_idx").on(table.clientId, table.createdAt)
-  ]
-);
-var exchangeAccounts = mysqlTable(
-  "exchange_accounts",
-  {
-    id: int("id").autoincrement().primaryKey(),
-    userId: varchar("userId", { length: 64 }).notNull(),
-    exchange: varchar("exchange", { length: 32 }).notNull().default("mexc"),
-    environment: mysqlEnum("environment", ["live"]).notNull(),
-    label: varchar("label", { length: 96 }).notNull(),
-    apiKeySealed: text("apiKeySealed").notNull(),
-    apiSecretSealed: text("apiSecretSealed").notNull(),
-    keyFingerprint: varchar("keyFingerprint", { length: 32 }).notNull(),
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull()
-  },
-  (table) => [
-    uniqueIndex("exchange_accounts_user_env_idx").on(
-      table.userId,
-      table.exchange,
-      table.environment
-    )
-  ]
-);
-var directAutoConfigs = mysqlTable(
-  "direct_auto_configs",
-  {
-    id: varchar("id", { length: 80 }).primaryKey(),
-    userId: varchar("userId", { length: 64 }).notNull(),
-    exchange: varchar("exchange", { length: 32 }).notNull().default("mexc"),
-    environment: mysqlEnum("environment", ["live"]).notNull(),
-    symbol: varchar("symbol", { length: 32 }).notNull(),
-    timeframe: varchar("timeframe", { length: 8 }).notNull(),
-    strategy: varchar("strategy", { length: 32 }).notNull(),
-    params: text("params").notNull(),
-    bars: int("bars").notNull(),
-    balance: double("balance").notNull(),
-    spread: double("spread").notNull().default(0),
-    commissionPerLot: double("commissionPerLot").notNull().default(0),
-    maxSpread: double("maxSpread").notNull(),
-    maxPositions: int("maxPositions").notNull(),
-    dailyLossPct: double("dailyLossPct").notNull(),
-    riskPct: double("riskPct").notNull(),
-    state: mysqlEnum("state", ["running", "stopped"]).notNull().default("stopped"),
-    dayKey: varchar("dayKey", { length: 10 }),
-    dayStartEquity: double("dayStartEquity"),
-    lastProcessedBar: bigint("lastProcessedBar", { mode: "number" }),
-    needsReconciliation: boolean("needsReconciliation").default(false).notNull(),
-    orderCount: int("orderCount").notNull().default(0),
-    lastOrderAt: bigint("lastOrderAt", { mode: "number" }),
-    lastTickAt: bigint("lastTickAt", { mode: "number" }),
-    /** Short-lived cross-instance lease; expiry allows recovery after a crash. */
-    leaseUntil: bigint("leaseUntil", { mode: "number" }),
-    leaseToken: varchar("leaseToken", { length: 64 }),
-    lastReason: varchar("lastReason", { length: 255 }),
-    lastError: varchar("lastError", { length: 500 }),
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull()
-  },
-  (table) => [
-    index("direct_auto_configs_user_idx").on(table.userId),
-    index("direct_auto_configs_state_idx").on(table.state)
-  ]
-);
-var directOrderLogs = mysqlTable(
-  "direct_order_logs",
-  {
-    id: int("id").autoincrement().primaryKey(),
-    userId: varchar("userId", { length: 64 }).notNull(),
-    configId: varchar("configId", { length: 80 }),
-    environment: mysqlEnum("environment", ["live"]).notNull(),
-    symbol: varchar("symbol", { length: 32 }).notNull(),
-    side: varchar("side", { length: 8 }).notNull(),
-    qty: double("qty").notNull(),
-    stopLoss: double("stopLoss"),
-    takeProfit: double("takeProfit"),
-    exchangeOrderId: varchar("exchangeOrderId", { length: 64 }),
-    orderLinkId: varchar("orderLinkId", { length: 32 }),
-    reconciliationOutcome: mysqlEnum("reconciliationOutcome", [
-      "matched",
-      "not_found",
-      "rejected"
-    ]),
-    status: varchar("status", { length: 32 }).notNull(),
-    message: varchar("message", { length: 500 }),
-    createdAt: timestamp("createdAt").defaultNow().notNull()
-  },
-  (table) => [
-    index("direct_order_logs_user_idx").on(table.userId, table.createdAt),
-    uniqueIndex("direct_order_logs_order_link_idx").on(table.orderLinkId)
-  ]
-);
-
-// server/_core/env.ts
-var ENV = {
-  get appId() {
-    return process.env.MANUS_PROJECT_ID ?? "";
-  },
-  get cookieSecret() {
-    return process.env.MANUS_JWT_SECRET ?? "";
-  },
-  get databaseUrl() {
-    return process.env.DATABASE_URL ?? "";
-  },
-  get oAuthServerUrl() {
-    return process.env.MANUS_OAUTH_API_URL ?? "";
-  },
-  // Preserve the legacy hint when supplied; otherwise roles remain application data.
-  get ownerOpenId() {
-    return process.env.OWNER_OPEN_ID ?? "";
-  },
-  get isProduction() {
-    return process.env.NODE_ENV === "production";
-  },
-  get autoTradeWorkerEnabled() {
-    return process.env.AUTO_TRADE_WORKER_ENABLED === "true";
-  },
-  get autoTradePollMs() {
-    const value = Number(process.env.AUTO_TRADE_POLL_MS ?? 15e3);
-    return Number.isFinite(value) && value >= 1e3 ? value : 15e3;
-  },
-  /** Base64-encoded 32-byte key used to seal exchange API keys at rest. */
-  get exchangeEncryptionKey() {
-    return process.env.EXCHANGE_ENCRYPTION_KEY ?? "";
-  },
-  /** Live (mainnet) direct orders stay disabled unless this is explicitly true. */
-  get directLiveEnabled() {
-    return process.env.DIRECT_LIVE_ENABLED === "true";
-  },
-  /** Hard ceiling for a single direct order, in USDT notional. */
-  get directMaxNotionalUsdt() {
-    const value = Number(process.env.DIRECT_MAX_NOTIONAL_USDT ?? 100);
-    return Number.isFinite(value) && value > 0 ? value : 100;
-  },
-  /** Shared secret for the scheduler endpoint that ticks direct auto-trade. */
-  get automationSecret() {
-    return process.env.AUTOMATION_SECRET ?? "";
-  }
-};
-function productionConfigIssues(env = process.env) {
-  if (env.NODE_ENV !== "production") return [];
-  const issues = [];
-  if (!env.MANUS_PROJECT_ID?.trim())
-    issues.push("MANUS_PROJECT_ID is required");
-  if (!env.MANUS_OAUTH_API_URL?.trim()) {
-    issues.push("MANUS_OAUTH_API_URL is required");
-  } else {
-    try {
-      if (new URL(env.MANUS_OAUTH_API_URL).protocol !== "https:")
-        issues.push("MANUS_OAUTH_API_URL must use HTTPS");
-    } catch {
-      issues.push("MANUS_OAUTH_API_URL must be a valid URL");
-    }
-  }
-  if (!env.DATABASE_URL?.trim()) {
-    issues.push("DATABASE_URL is required");
-  } else {
-    try {
-      const url = new URL(env.DATABASE_URL);
-      if (!(["mysql:", "mysql2:"].includes(url.protocol) && url.hostname))
-        issues.push("DATABASE_URL must be a valid MySQL URL");
-    } catch {
-      issues.push("DATABASE_URL must be a valid MySQL URL");
-    }
-  }
-  if (!env.MANUS_JWT_SECRET || Buffer.byteLength(env.MANUS_JWT_SECRET) < 32)
-    issues.push("MANUS_JWT_SECRET must contain at least 32 bytes");
-  if (env.AUTO_TRADE_WORKER_ENABLED === "true" && env.AUTO_TRADE_PERSISTENT_RUNTIME !== "true") {
-    issues.push(
-      "AUTO_TRADE_WORKER_ENABLED requires AUTO_TRADE_PERSISTENT_RUNTIME=true"
-    );
-  }
-  if (!env.AUTOMATION_SECRET || Buffer.byteLength(env.AUTOMATION_SECRET) < 32) {
-    issues.push(
-      "AUTOMATION_SECRET must contain at least 32 bytes for the scheduler endpoint"
-    );
-  }
-  if (env.DIRECT_LIVE_ENABLED === "true") {
-    const key = env.EXCHANGE_ENCRYPTION_KEY ?? "";
-    if (Buffer.from(key, "base64").length !== 32)
-      issues.push(
-        "EXCHANGE_ENCRYPTION_KEY must be a Base64-encoded 32-byte key"
-      );
-  }
-  return issues;
-}
-function assertProductionConfig(env = process.env) {
-  const issues = productionConfigIssues(env);
-  if (issues.length > 0) {
-    throw new Error(`Production configuration invalid: ${issues.join("; ")}`);
-  }
-}
-
-// server/db.ts
-var IDLE_TIMEOUT_MS = 24e4;
-var CONNECTION_LOST_CODES = /* @__PURE__ */ new Set([
-  "PROTOCOL_CONNECTION_LOST",
-  "ECONNRESET",
-  "EPIPE"
-]);
-function isConnectionLost(error) {
-  const code = error?.code;
-  return typeof code === "string" && CONNECTION_LOST_CODES.has(code);
-}
-function isReadStatement(query) {
-  const sql3 = typeof query === "string" ? query : query?.sql;
-  return typeof sql3 === "string" && /^\s*(select|show)\b/i.test(sql3);
-}
-function createDb(uri) {
-  const pool = mysql.createPool({
-    uri,
-    connectionLimit: 10,
-    // mysql2 closes idle connections only when maxIdle is below connectionLimit.
-    maxIdle: 5,
-    idleTimeout: IDLE_TIMEOUT_MS
-  });
-  for (const method of ["query", "execute"]) {
-    const run = pool[method].bind(pool);
-    const runWithRetry = async (...args) => {
-      try {
-        return await run(...args);
-      } catch (error) {
-        if (!isReadStatement(args[0]) || !isConnectionLost(error)) throw error;
-        return run(...args);
-      }
-    };
-    Object.assign(pool, { [method]: runWithRetry });
-  }
-  return drizzle(pool);
-}
-var _db = null;
-async function getDb() {
-  if (!_db && process.env.DATABASE_URL) {
-    try {
-      _db = createDb(process.env.DATABASE_URL);
-    } catch (error) {
-      console.warn("[Database] Failed to connect:", error);
-      _db = null;
-    }
-  }
-  return _db;
-}
-async function checkDatabase() {
-  const db = await getDb();
-  if (!db) return false;
-  await db.execute(sql`select 1`);
-  await db.execute(sql`select sessionVersion from users limit 0`);
-  await db.execute(
-    sql`select needsReconciliation from direct_auto_configs limit 0`
-  );
-  await db.execute(sql`select orderLinkId from direct_order_logs limit 0`);
-  await db.execute(
-    sql`select reconciliationOutcome from direct_order_logs limit 0`
-  );
-  const indexResult = await db.execute(sql`
-    select
-      count(*) as columnCount,
-      sum(column_name = 'orderLinkId') as orderLinkColumnCount,
-      max(non_unique) as nonUnique
-    from information_schema.statistics
-    where table_schema = database()
-      and table_name = 'direct_order_logs'
-      and index_name = 'direct_order_logs_order_link_idx'
-  `);
-  const orderLinkIndex = indexResult[0]?.[0];
-  if (Number(orderLinkIndex?.columnCount ?? 0) !== 1 || Number(orderLinkIndex?.orderLinkColumnCount ?? 0) !== 1 || Number(orderLinkIndex?.nonUnique ?? 1) !== 0) {
-    throw new Error("Required unique order-link index is missing.");
-  }
-  return true;
-}
-async function upsertUser(user) {
-  if (!user.openId) {
-    throw new Error("User openId is required for upsert");
-  }
-  const db = await getDb();
-  if (!db) {
-    throw new Error("Database is not available");
-  }
-  try {
-    const values = {
-      openId: user.openId
-    };
-    const updateSet = {};
-    const textFields = ["name", "email", "loginMethod"];
-    const assignNullable = (field) => {
-      const value = user[field];
-      if (value === void 0) return;
-      const normalized = value ?? null;
-      values[field] = normalized;
-      updateSet[field] = normalized;
-    };
-    textFields.forEach(assignNullable);
-    if (user.lastSignedIn !== void 0) {
-      values.lastSignedIn = user.lastSignedIn;
-      updateSet.lastSignedIn = user.lastSignedIn;
-    }
-    if (user.role !== void 0) {
-      values.role = user.role;
-      updateSet.role = user.role;
-    } else if (user.openId === ENV.ownerOpenId) {
-      values.role = "admin";
-      updateSet.role = "admin";
-    }
-    if (!values.lastSignedIn) {
-      values.lastSignedIn = /* @__PURE__ */ new Date();
-    }
-    if (Object.keys(updateSet).length === 0) {
-      updateSet.lastSignedIn = /* @__PURE__ */ new Date();
-    }
-    await db.insert(users).values(values).onDuplicateKeyUpdate({
-      set: updateSet
-    });
-  } catch (error) {
-    console.error("[Database] Failed to upsert user:", error);
-    throw error;
-  }
-}
-async function getUserByOpenId(openId) {
-  const db = await getDb();
-  if (!db) {
-    console.warn("[Database] Cannot get user: database not available");
-    return void 0;
-  }
-  const result = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
-  return result.length > 0 ? result[0] : void 0;
-}
-async function revokeUserSessions(openId) {
-  const db = await getDb();
-  if (!db) throw new Error("Database is not available");
-  await db.update(users).set({ sessionVersion: sql`${users.sessionVersion} + 1` }).where(eq(users.openId, openId));
-}
-async function saveBacktestRun(run) {
-  const db = await getDb();
-  if (!db) return null;
-  const result = await db.insert(backtestRuns).values(run);
-  return Number(result[0]?.insertId ?? 0);
-}
-async function listBacktestRuns(clientId, limit = 12) {
-  const db = await getDb();
-  if (!db) return [];
-  return db.select({
-    id: backtestRuns.id,
-    strategy: backtestRuns.strategy,
-    strategyLabel: backtestRuns.strategyLabel,
-    timeframe: backtestRuns.timeframe,
-    bars: backtestRuns.bars,
-    params: backtestRuns.params,
-    metrics: backtestRuns.metrics,
-    equity: backtestRuns.equity,
-    netProfit: backtestRuns.netProfit,
-    winRate: backtestRuns.winRate,
-    createdAt: backtestRuns.createdAt
-  }).from(backtestRuns).where(eq(backtestRuns.clientId, clientId)).orderBy(desc(backtestRuns.createdAt)).limit(limit);
-}
-async function deleteBacktestRun(clientId, id) {
-  const db = await getDb();
-  if (!db) return false;
-  await db.delete(backtestRuns).where(and(eq(backtestRuns.clientId, clientId), eq(backtestRuns.id, id)));
-  return true;
-}
-
-// server/_core/cookies.ts
-function getSessionCookieOptions(_req) {
-  return { httpOnly: true, path: "/", sameSite: "none", secure: true };
-}
-
-// shared/_core/errors.ts
-var HttpError = class extends Error {
-  constructor(statusCode, message) {
-    super(message);
-    this.statusCode = statusCode;
-    this.name = "HttpError";
-  }
-};
-var ForbiddenError = (msg) => new HttpError(403, msg);
-
-// server/_core/sdk.ts
-import axios from "axios";
-import { parse as parseCookieHeader } from "cookie";
-import { SignJWT, jwtVerify } from "jose";
-var isNonEmptyString = (value) => typeof value === "string" && value.length > 0;
-var EXCHANGE_TOKEN_PATH = `/webdev.v1.WebDevAuthPublicService/ExchangeToken`;
-var GET_USER_INFO_PATH = `/webdev.v1.WebDevAuthPublicService/GetUserInfo`;
-var GET_USER_INFO_WITH_JWT_PATH = `/webdev.v1.WebDevAuthPublicService/GetUserInfoWithJwt`;
-var OAuthService = class {
-  constructor(client) {
-    this.client = client;
-    if (!ENV.oAuthServerUrl) {
-      console.error("[OAuth] Provider configuration is unavailable.");
-    }
-  }
-  decodeState(state) {
-    return decodeOAuthState(state).redirectUri;
-  }
-  async getTokenByCode(code, state) {
-    const payload = {
-      clientId: ENV.appId,
-      grantType: "authorization_code",
-      code,
-      redirectUri: this.decodeState(state)
-    };
-    const { data } = await this.client.post(
-      EXCHANGE_TOKEN_PATH,
-      payload
-    );
-    return data;
-  }
-  async getUserInfoByToken(token) {
-    const { data } = await this.client.post(
-      GET_USER_INFO_PATH,
-      {
-        accessToken: token.accessToken
-      }
-    );
-    return data;
-  }
-};
-var createOAuthHttpClient = () => axios.create({
-  baseURL: ENV.oAuthServerUrl,
-  timeout: AXIOS_TIMEOUT_MS
-});
-var SDKServer = class {
-  client;
-  oauthService;
-  constructor(client = createOAuthHttpClient()) {
-    this.client = client;
-    this.oauthService = new OAuthService(this.client);
-  }
-  deriveLoginMethod(platforms, fallback) {
-    if (fallback && fallback.length > 0) return fallback;
-    if (!Array.isArray(platforms) || platforms.length === 0) return null;
-    const set = new Set(
-      platforms.filter((p) => typeof p === "string")
-    );
-    if (set.has("REGISTERED_PLATFORM_EMAIL")) return "email";
-    if (set.has("REGISTERED_PLATFORM_GOOGLE")) return "google";
-    if (set.has("REGISTERED_PLATFORM_APPLE")) return "apple";
-    if (set.has("REGISTERED_PLATFORM_MICROSOFT") || set.has("REGISTERED_PLATFORM_AZURE"))
-      return "microsoft";
-    if (set.has("REGISTERED_PLATFORM_GITHUB")) return "github";
-    const first = Array.from(set)[0];
-    return first ? first.toLowerCase() : null;
-  }
-  /**
-   * Exchange OAuth authorization code for access token
-   * @example
-   * const tokenResponse = await sdk.exchangeCodeForToken(code, state);
-   */
-  async exchangeCodeForToken(code, state) {
-    return this.oauthService.getTokenByCode(code, state);
-  }
-  /**
-   * Get user information using access token
-   * @example
-   * const userInfo = await sdk.getUserInfo(tokenResponse.accessToken);
-   */
-  async getUserInfo(accessToken) {
-    const data = await this.oauthService.getUserInfoByToken({
-      accessToken
-    });
-    const loginMethod = this.deriveLoginMethod(
-      data?.platforms,
-      data?.platform ?? data.platform ?? null
-    );
-    return {
-      ...data,
-      platform: loginMethod,
-      loginMethod
-    };
-  }
-  parseCookies(cookieHeader) {
-    if (!cookieHeader) {
-      return /* @__PURE__ */ new Map();
-    }
-    const parsed = parseCookieHeader(cookieHeader);
-    return new Map(Object.entries(parsed));
-  }
-  getSessionSecret() {
-    const secret = ENV.cookieSecret;
-    if (!secret) throw new Error("Session signing is unavailable");
-    return new TextEncoder().encode(secret);
-  }
-  /**
-   * Create a session token for a Manus user openId
-   * @example
-   * const sessionToken = await sdk.createSessionToken(userInfo.openId);
-   */
-  async createSessionToken(openId, options = {}) {
-    return this.signSession(
-      {
-        openId,
-        appId: ENV.appId,
-        name: options.name || "",
-        sessionVersion: options.sessionVersion ?? 0
-      },
-      options
-    );
-  }
-  async signSession(payload, options = {}) {
-    const issuedAt = Date.now();
-    const expiresInMs = options.expiresInMs ?? SESSION_TTL_MS;
-    const expirationSeconds = Math.floor((issuedAt + expiresInMs) / 1e3);
-    const secretKey = this.getSessionSecret();
-    return new SignJWT({
-      openId: payload.openId,
-      appId: payload.appId,
-      name: payload.name,
-      sessionVersion: payload.sessionVersion ?? 0
-    }).setProtectedHeader({ alg: "HS256", typ: "JWT" }).setIssuedAt(Math.floor(issuedAt / 1e3)).setExpirationTime(expirationSeconds).sign(secretKey);
-  }
-  async verifySession(cookieValue) {
-    if (!cookieValue) {
-      console.warn("[Auth] Missing session cookie");
-      return null;
-    }
-    try {
-      const secretKey = this.getSessionSecret();
-      const { payload } = await jwtVerify(cookieValue, secretKey, {
-        algorithms: ["HS256"]
-      });
-      const { openId, appId, name } = payload;
-      const sessionVersion = Number(payload.sessionVersion ?? 0);
-      if (!isNonEmptyString(openId) || !isNonEmptyString(appId) || appId !== ENV.appId || typeof name !== "string" || !Number.isSafeInteger(sessionVersion) || sessionVersion < 0) {
-        console.warn("[Auth] Session payload missing required fields");
-        return null;
-      }
-      return {
-        openId,
-        appId,
-        name,
-        sessionVersion
-      };
-    } catch (error) {
-      console.warn("[Auth] Session verification failed", String(error));
-      return null;
-    }
-  }
-  async getUserInfoWithJwt(jwtToken) {
-    const payload = {
-      jwtToken,
-      projectId: ENV.appId
-    };
-    const { data } = await this.client.post(
-      GET_USER_INFO_WITH_JWT_PATH,
-      payload
-    );
-    const loginMethod = this.deriveLoginMethod(
-      data?.platforms,
-      data?.platform ?? data.platform ?? null
-    );
-    return {
-      ...data,
-      platform: loginMethod,
-      loginMethod
-    };
-  }
-  async authenticateRequest(req) {
-    const cookies = this.parseCookies(req.headers.cookie);
-    let sessionToken = cookies.get(COOKIE_NAME);
-    if (!sessionToken && req.path.startsWith("/api/scheduled/")) {
-      const ticket = cookies.get("app_session_id");
-      const identity = await this.verifySession(ticket);
-      if (identity?.openId.startsWith(CRON_OPEN_ID_PREFIX))
-        sessionToken = ticket;
-    }
-    if (!sessionToken) {
-      const authHeader = req.headers.authorization;
-      if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
-        sessionToken = authHeader.slice(7);
-      }
-    }
-    const session = await this.verifySession(sessionToken);
-    if (!session) {
-      throw ForbiddenError("Invalid session cookie");
-    }
-    if (session.openId.startsWith(CRON_OPEN_ID_PREFIX)) {
-      const userInfo = await this.getUserInfoWithJwt(sessionToken ?? "");
-      const taskUid = userInfo.taskUid ?? null;
-      if (!taskUid) {
-        throw ForbiddenError("Cron session missing task_uid");
-      }
-      return buildCronUser(userInfo);
-    }
-    const sessionUserId = session.openId;
-    const signedInAt = /* @__PURE__ */ new Date();
-    let user = await getUserByOpenId(sessionUserId);
-    if (user && user.sessionVersion !== session.sessionVersion) {
-      throw ForbiddenError("Session has been revoked");
-    }
-    if (!user) {
-      try {
-        const userInfo = await this.getUserInfoWithJwt(sessionToken ?? "");
-        await upsertUser({
-          openId: userInfo.openId,
-          name: userInfo.name || null,
-          email: userInfo.email ?? null,
-          loginMethod: userInfo.loginMethod ?? userInfo.platform ?? null,
-          lastSignedIn: signedInAt
-        });
-        user = await getUserByOpenId(userInfo.openId);
-        if (user && user.sessionVersion !== session.sessionVersion) {
-          throw ForbiddenError("Session has been revoked");
-        }
-      } catch (error) {
-        console.error("[Auth] Failed to sync user from OAuth:", error);
-        throw ForbiddenError("Failed to sync user info");
-      }
-    }
-    if (!user) {
-      throw ForbiddenError("User not found");
-    }
-    await upsertUser({
-      openId: user.openId,
-      lastSignedIn: signedInAt
-    });
-    return user;
-  }
-};
-var CRON_OPEN_ID_PREFIX = "cron_";
-function buildCronUser(userInfo) {
-  const now = /* @__PURE__ */ new Date();
-  return {
-    id: -1,
-    openId: userInfo.openId,
-    name: userInfo.name || "Manus Scheduled Task",
-    email: null,
-    loginMethod: null,
-    role: "user",
-    createdAt: now,
-    updatedAt: now,
-    lastSignedIn: now,
-    taskUid: userInfo.taskUid ?? void 0,
-    isCron: true
-  };
-}
-var sdk = new SDKServer();
-
-// server/_core/oauth.ts
-function getQueryParam(req, key) {
-  const value = req.query[key];
-  return typeof value === "string" ? value : void 0;
-}
-function registerOAuthRoutes(app) {
-  app.get("/api/oauth/callback", async (req, res) => {
-    const code = getQueryParam(req, "code");
-    const state = getQueryParam(req, "state");
-    if (!code || !state) {
-      res.status(400).json({ error: "code and state are required" });
-      return;
-    }
-    const { nonce } = decodeOAuthState(state);
-    const expectedNonce = parseCookieHeader2(req.headers.cookie ?? "")[OAUTH_STATE_COOKIE];
-    if (!nonce || nonce !== expectedNonce) {
-      res.status(403).json({ error: "invalid oauth state" });
-      return;
-    }
-    res.clearCookie(OAUTH_STATE_COOKIE, {
-      path: "/",
-      secure: true,
-      sameSite: "none"
-    });
-    try {
-      const tokenResponse = await sdk.exchangeCodeForToken(code, state);
-      const userInfo = await sdk.getUserInfo(tokenResponse.accessToken);
-      if (!userInfo.openId) {
-        res.status(400).json({ error: "openId missing from user info" });
-        return;
-      }
-      await upsertUser({
-        openId: userInfo.openId,
-        name: userInfo.name || null,
-        email: userInfo.email ?? null,
-        loginMethod: userInfo.loginMethod ?? userInfo.platform ?? null,
-        lastSignedIn: /* @__PURE__ */ new Date()
-      });
-      const storedUser = await getUserByOpenId(userInfo.openId);
-      if (!storedUser) throw new Error("User record is unavailable");
-      const sessionToken = await sdk.createSessionToken(userInfo.openId, {
-        name: userInfo.name || "",
-        expiresInMs: SESSION_TTL_MS,
-        sessionVersion: storedUser.sessionVersion
-      });
-      const cookieOptions = getSessionCookieOptions(req);
-      res.cookie(COOKIE_NAME, sessionToken, {
-        ...cookieOptions,
-        maxAge: SESSION_TTL_MS
-      });
-      res.redirect(302, "/");
-    } catch (error) {
-      console.error(
-        "[OAuth] Callback failed",
-        error instanceof Error ? error.message : "unknown error"
-      );
-      res.status(500).json({ error: "OAuth callback failed" });
-    }
-  });
-}
-
-// server/_core/publicConfig.ts
-function publicPlatformConfig(env = process.env) {
-  return {
-    projectId: env.MANUS_PROJECT_ID ?? "",
-    oauthPortalUrl: env.MANUS_OAUTH_PORTAL_URL ?? "",
-    apiUrl: env.MANUS_API_URL ?? "",
-    apiBrowserKey: env.MANUS_API_BROWSER_KEY ?? ""
-  };
-}
-function publicPlatformScript(env = process.env) {
-  const json = JSON.stringify(publicPlatformConfig(env)).replaceAll(
-    "<",
-    "\\u003c"
-  );
-  return `window.__MANUS_CONFIG__=${json};`;
-}
-
 // server/routers.ts
 import { z as z2 } from "zod";
-import { TRPCError as TRPCError2 } from "@trpc/server";
+import { TRPCError as TRPCError3 } from "@trpc/server";
 
 // client/src/lib/engine.ts
 var STRATEGY_IDS = [
@@ -2491,8 +1705,908 @@ function buildStrategySignals(candles, cfg) {
   return signals;
 }
 
+// server/_core/cookies.ts
+function getSessionCookieOptions(_req) {
+  return { httpOnly: true, path: "/", sameSite: "lax", secure: true };
+}
+
+// shared/_core/errors.ts
+var HttpError = class extends Error {
+  constructor(statusCode, message) {
+    super(message);
+    this.statusCode = statusCode;
+    this.name = "HttpError";
+  }
+};
+var ForbiddenError = (msg) => new HttpError(403, msg);
+
+// server/_core/sdk.ts
+import axios from "axios";
+import { parse as parseCookieHeader } from "cookie";
+import { SignJWT, jwtVerify } from "jose";
+
+// server/db.ts
+import { and, desc, eq, lt, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/mysql2";
+import mysql from "mysql2/promise";
+
+// drizzle/schema.ts
+import {
+  bigint,
+  boolean,
+  double,
+  index,
+  int,
+  mediumtext,
+  mysqlEnum,
+  mysqlTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  varchar
+} from "drizzle-orm/mysql-core";
+var users = mysqlTable("users", {
+  /**
+   * Surrogate primary key. Auto-incremented numeric value managed by the database.
+   * Use this for relations between users.
+   */
+  id: int("id").autoincrement().primaryKey(),
+  /** Manus OAuth identifier (openId) returned from the OAuth callback. Unique per user. */
+  openId: varchar("openId", { length: 64 }).notNull().unique(),
+  username: varchar("username", { length: 32 }).unique(),
+  passwordHash: varchar("passwordHash", { length: 255 }),
+  name: text("name"),
+  email: varchar("email", { length: 320 }),
+  loginMethod: varchar("loginMethod", { length: 64 }),
+  role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
+  sessionVersion: int("sessionVersion").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull()
+});
+var authLoginAttempts = mysqlTable("auth_login_attempts", {
+  bucketKey: varchar("bucketKey", { length: 64 }).primaryKey(),
+  attempts: int("attempts").notNull().default(0),
+  windowStartedAt: bigint("windowStartedAt", { mode: "number" }).notNull()
+});
+var terminalStates = mysqlTable(
+  "terminal_states",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    clientId: varchar("clientId", { length: 64 }).notNull().unique(),
+    state: mediumtext("state").notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull()
+  },
+  (table) => [index("terminal_states_client_idx").on(table.clientId)]
+);
+var backtestRuns = mysqlTable(
+  "backtest_runs",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    clientId: varchar("clientId", { length: 64 }).notNull(),
+    strategy: varchar("strategy", { length: 48 }).notNull(),
+    strategyLabel: varchar("strategyLabel", { length: 96 }).notNull(),
+    timeframe: varchar("timeframe", { length: 8 }).notNull(),
+    bars: int("bars").notNull(),
+    params: mediumtext("params").notNull(),
+    metrics: mediumtext("metrics").notNull(),
+    trades: mediumtext("trades").notNull(),
+    equity: mediumtext("equity").notNull(),
+    netProfit: int("netProfit").notNull().default(0),
+    winRate: int("winRate").notNull().default(0),
+    createdAt: timestamp("createdAt").defaultNow().notNull()
+  },
+  (table) => [
+    index("backtest_runs_client_idx").on(table.clientId, table.createdAt)
+  ]
+);
+var exchangeAccounts = mysqlTable(
+  "exchange_accounts",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    userId: varchar("userId", { length: 64 }).notNull(),
+    exchange: varchar("exchange", { length: 32 }).notNull().default("mexc"),
+    environment: mysqlEnum("environment", ["live"]).notNull(),
+    label: varchar("label", { length: 96 }).notNull(),
+    apiKeySealed: text("apiKeySealed").notNull(),
+    apiSecretSealed: text("apiSecretSealed").notNull(),
+    keyFingerprint: varchar("keyFingerprint", { length: 32 }).notNull(),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull()
+  },
+  (table) => [
+    uniqueIndex("exchange_accounts_user_env_idx").on(
+      table.userId,
+      table.exchange,
+      table.environment
+    )
+  ]
+);
+var directAutoConfigs = mysqlTable(
+  "direct_auto_configs",
+  {
+    id: varchar("id", { length: 80 }).primaryKey(),
+    userId: varchar("userId", { length: 64 }).notNull(),
+    exchange: varchar("exchange", { length: 32 }).notNull().default("mexc"),
+    environment: mysqlEnum("environment", ["live"]).notNull(),
+    symbol: varchar("symbol", { length: 32 }).notNull(),
+    timeframe: varchar("timeframe", { length: 8 }).notNull(),
+    strategy: varchar("strategy", { length: 32 }).notNull(),
+    params: text("params").notNull(),
+    bars: int("bars").notNull(),
+    balance: double("balance").notNull(),
+    spread: double("spread").notNull().default(0),
+    commissionPerLot: double("commissionPerLot").notNull().default(0),
+    maxSpread: double("maxSpread").notNull(),
+    maxPositions: int("maxPositions").notNull(),
+    dailyLossPct: double("dailyLossPct").notNull(),
+    riskPct: double("riskPct").notNull(),
+    state: mysqlEnum("state", ["running", "stopped"]).notNull().default("stopped"),
+    dayKey: varchar("dayKey", { length: 10 }),
+    dayStartEquity: double("dayStartEquity"),
+    lastProcessedBar: bigint("lastProcessedBar", { mode: "number" }),
+    needsReconciliation: boolean("needsReconciliation").default(false).notNull(),
+    orderCount: int("orderCount").notNull().default(0),
+    lastOrderAt: bigint("lastOrderAt", { mode: "number" }),
+    lastTickAt: bigint("lastTickAt", { mode: "number" }),
+    /** Short-lived cross-instance lease; expiry allows recovery after a crash. */
+    leaseUntil: bigint("leaseUntil", { mode: "number" }),
+    leaseToken: varchar("leaseToken", { length: 64 }),
+    lastReason: varchar("lastReason", { length: 255 }),
+    lastError: varchar("lastError", { length: 500 }),
+    createdAt: timestamp("createdAt").defaultNow().notNull(),
+    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull()
+  },
+  (table) => [
+    index("direct_auto_configs_user_idx").on(table.userId),
+    index("direct_auto_configs_state_idx").on(table.state)
+  ]
+);
+var directOrderLogs = mysqlTable(
+  "direct_order_logs",
+  {
+    id: int("id").autoincrement().primaryKey(),
+    userId: varchar("userId", { length: 64 }).notNull(),
+    configId: varchar("configId", { length: 80 }),
+    environment: mysqlEnum("environment", ["live"]).notNull(),
+    symbol: varchar("symbol", { length: 32 }).notNull(),
+    side: varchar("side", { length: 8 }).notNull(),
+    qty: double("qty").notNull(),
+    stopLoss: double("stopLoss"),
+    takeProfit: double("takeProfit"),
+    exchangeOrderId: varchar("exchangeOrderId", { length: 64 }),
+    orderLinkId: varchar("orderLinkId", { length: 32 }),
+    reconciliationOutcome: mysqlEnum("reconciliationOutcome", [
+      "matched",
+      "not_found",
+      "rejected"
+    ]),
+    status: varchar("status", { length: 32 }).notNull(),
+    message: varchar("message", { length: 500 }),
+    createdAt: timestamp("createdAt").defaultNow().notNull()
+  },
+  (table) => [
+    index("direct_order_logs_user_idx").on(table.userId, table.createdAt),
+    uniqueIndex("direct_order_logs_order_link_idx").on(table.orderLinkId)
+  ]
+);
+
+// server/_core/env.ts
+var ENV = {
+  // Legacy OAuth modules remain isolated and are no longer registered by the API.
+  get appId() {
+    return process.env.MANUS_PROJECT_ID ?? "";
+  },
+  get cookieSecret() {
+    return process.env.MANUS_JWT_SECRET ?? "";
+  },
+  get databaseUrl() {
+    return process.env.DATABASE_URL ?? "";
+  },
+  get oAuthServerUrl() {
+    return process.env.MANUS_OAUTH_API_URL ?? "";
+  },
+  // Preserve the legacy hint when supplied; otherwise roles remain application data.
+  get ownerOpenId() {
+    return process.env.OWNER_OPEN_ID ?? "";
+  },
+  get isProduction() {
+    return process.env.NODE_ENV === "production";
+  },
+  get autoTradeWorkerEnabled() {
+    return process.env.AUTO_TRADE_WORKER_ENABLED === "true";
+  },
+  get autoTradePollMs() {
+    const value = Number(process.env.AUTO_TRADE_POLL_MS ?? 15e3);
+    return Number.isFinite(value) && value >= 1e3 ? value : 15e3;
+  },
+  /** Base64-encoded 32-byte key used to seal exchange API keys at rest. */
+  get exchangeEncryptionKey() {
+    return process.env.EXCHANGE_ENCRYPTION_KEY ?? "";
+  },
+  /** Live (mainnet) direct orders stay disabled unless this is explicitly true. */
+  get directLiveEnabled() {
+    return process.env.DIRECT_LIVE_ENABLED === "true";
+  },
+  /** Hard ceiling for a single direct order, in USDT notional. */
+  get directMaxNotionalUsdt() {
+    const value = Number(process.env.DIRECT_MAX_NOTIONAL_USDT ?? 100);
+    return Number.isFinite(value) && value > 0 ? value : 100;
+  },
+  /** Shared secret for the scheduler endpoint that ticks direct auto-trade. */
+  get automationSecret() {
+    return process.env.AUTOMATION_SECRET ?? "";
+  }
+};
+function productionConfigIssues(env = process.env) {
+  if (env.NODE_ENV !== "production") return [];
+  const issues = [];
+  if (!env.DATABASE_URL?.trim()) {
+    issues.push("DATABASE_URL is required");
+  } else {
+    try {
+      const url = new URL(env.DATABASE_URL);
+      if (!(["mysql:", "mysql2:"].includes(url.protocol) && url.hostname))
+        issues.push("DATABASE_URL must be a valid MySQL URL");
+    } catch {
+      issues.push("DATABASE_URL must be a valid MySQL URL");
+    }
+  }
+  if (env.AUTO_TRADE_WORKER_ENABLED === "true" && env.AUTO_TRADE_PERSISTENT_RUNTIME !== "true") {
+    issues.push(
+      "AUTO_TRADE_WORKER_ENABLED requires AUTO_TRADE_PERSISTENT_RUNTIME=true"
+    );
+  }
+  if (!env.AUTOMATION_SECRET || Buffer.byteLength(env.AUTOMATION_SECRET) < 32) {
+    issues.push(
+      "AUTOMATION_SECRET must contain at least 32 bytes for the scheduler endpoint"
+    );
+  }
+  if (env.DIRECT_LIVE_ENABLED === "true") {
+    const key = env.EXCHANGE_ENCRYPTION_KEY ?? "";
+    if (Buffer.from(key, "base64").length !== 32)
+      issues.push(
+        "EXCHANGE_ENCRYPTION_KEY must be a Base64-encoded 32-byte key"
+      );
+  }
+  return issues;
+}
+function assertProductionConfig(env = process.env) {
+  const issues = productionConfigIssues(env);
+  if (issues.length > 0) {
+    throw new Error(`Production configuration invalid: ${issues.join("; ")}`);
+  }
+}
+
+// server/db.ts
+var IDLE_TIMEOUT_MS = 24e4;
+var AUTH_ATTEMPT_RETENTION_MS = 24 * 60 * 60 * 1e3;
+var nextAuthAttemptCleanupAt = 0;
+var CONNECTION_LOST_CODES = /* @__PURE__ */ new Set([
+  "PROTOCOL_CONNECTION_LOST",
+  "ECONNRESET",
+  "EPIPE"
+]);
+function isConnectionLost(error) {
+  const code = error?.code;
+  return typeof code === "string" && CONNECTION_LOST_CODES.has(code);
+}
+function isReadStatement(query) {
+  const sql3 = typeof query === "string" ? query : query?.sql;
+  return typeof sql3 === "string" && /^\s*(select|show)\b/i.test(sql3);
+}
+function createDb(uri) {
+  const pool = mysql.createPool({
+    uri,
+    connectionLimit: 10,
+    // mysql2 closes idle connections only when maxIdle is below connectionLimit.
+    maxIdle: 5,
+    idleTimeout: IDLE_TIMEOUT_MS
+  });
+  for (const method of ["query", "execute"]) {
+    const run = pool[method].bind(pool);
+    const runWithRetry = async (...args) => {
+      try {
+        return await run(...args);
+      } catch (error) {
+        if (!isReadStatement(args[0]) || !isConnectionLost(error)) throw error;
+        return run(...args);
+      }
+    };
+    Object.assign(pool, { [method]: runWithRetry });
+  }
+  return drizzle(pool);
+}
+var _db = null;
+async function getDb() {
+  if (!_db && process.env.DATABASE_URL) {
+    try {
+      _db = createDb(process.env.DATABASE_URL);
+    } catch (error) {
+      console.warn("[Database] Failed to connect:", error);
+      _db = null;
+    }
+  }
+  return _db;
+}
+async function checkDatabase() {
+  const db = await getDb();
+  if (!db) return false;
+  await db.execute(sql`select 1`);
+  await db.execute(sql`select sessionVersion from users limit 0`);
+  await db.execute(sql`select username, passwordHash from users limit 0`);
+  await db.execute(sql`select bucketKey from auth_login_attempts limit 0`);
+  await db.execute(
+    sql`select needsReconciliation from direct_auto_configs limit 0`
+  );
+  await db.execute(sql`select orderLinkId from direct_order_logs limit 0`);
+  await db.execute(
+    sql`select reconciliationOutcome from direct_order_logs limit 0`
+  );
+  const indexResult = await db.execute(sql`
+    select
+      count(*) as columnCount,
+      sum(column_name = 'orderLinkId') as orderLinkColumnCount,
+      max(non_unique) as nonUnique
+    from information_schema.statistics
+    where table_schema = database()
+      and table_name = 'direct_order_logs'
+      and index_name = 'direct_order_logs_order_link_idx'
+  `);
+  const orderLinkIndex = indexResult[0]?.[0];
+  if (Number(orderLinkIndex?.columnCount ?? 0) !== 1 || Number(orderLinkIndex?.orderLinkColumnCount ?? 0) !== 1 || Number(orderLinkIndex?.nonUnique ?? 1) !== 0) {
+    throw new Error("Required unique order-link index is missing.");
+  }
+  return true;
+}
+async function upsertUser(user) {
+  if (!user.openId) {
+    throw new Error("User openId is required for upsert");
+  }
+  const db = await getDb();
+  if (!db) {
+    throw new Error("Database is not available");
+  }
+  try {
+    const values = {
+      openId: user.openId
+    };
+    const updateSet = {};
+    const textFields = ["name", "email", "loginMethod"];
+    const assignNullable = (field) => {
+      const value = user[field];
+      if (value === void 0) return;
+      const normalized = value ?? null;
+      values[field] = normalized;
+      updateSet[field] = normalized;
+    };
+    textFields.forEach(assignNullable);
+    if (user.lastSignedIn !== void 0) {
+      values.lastSignedIn = user.lastSignedIn;
+      updateSet.lastSignedIn = user.lastSignedIn;
+    }
+    if (user.role !== void 0) {
+      values.role = user.role;
+      updateSet.role = user.role;
+    } else if (user.openId === ENV.ownerOpenId) {
+      values.role = "admin";
+      updateSet.role = "admin";
+    }
+    if (!values.lastSignedIn) {
+      values.lastSignedIn = /* @__PURE__ */ new Date();
+    }
+    if (Object.keys(updateSet).length === 0) {
+      updateSet.lastSignedIn = /* @__PURE__ */ new Date();
+    }
+    await db.insert(users).values(values).onDuplicateKeyUpdate({
+      set: updateSet
+    });
+  } catch (error) {
+    console.error("[Database] Failed to upsert user:", error);
+    throw error;
+  }
+}
+async function getUserByOpenId(openId) {
+  const db = await getDb();
+  if (!db) {
+    console.warn("[Database] Cannot get user: database not available");
+    return void 0;
+  }
+  const result = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
+  return result.length > 0 ? result[0] : void 0;
+}
+async function getUserByUsername(username) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const result = await db.select().from(users).where(eq(users.username, username)).limit(1);
+  return result[0];
+}
+async function createLocalUser(user) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.insert(users).values(user);
+  return getUserByOpenId(user.openId);
+}
+async function consumeAuthAttempt(bucketKey, windowMs) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const now = Date.now();
+  if (now >= nextAuthAttemptCleanupAt) {
+    nextAuthAttemptCleanupAt = now + 6e4;
+    try {
+      await db.delete(authLoginAttempts).where(
+        lt(
+          authLoginAttempts.windowStartedAt,
+          now - AUTH_ATTEMPT_RETENTION_MS
+        )
+      );
+    } catch (error) {
+      console.warn("[Auth] Failed to prune expired rate-limit buckets", {
+        code: error?.code ?? "unknown"
+      });
+    }
+  }
+  const windowExpired = sql`${authLoginAttempts.windowStartedAt} <= ${now - windowMs}`;
+  await db.insert(authLoginAttempts).values({
+    bucketKey,
+    attempts: 1,
+    windowStartedAt: now
+  }).onDuplicateKeyUpdate({
+    set: {
+      attempts: sql`IF(${windowExpired}, 1, ${authLoginAttempts.attempts} + 1)`,
+      windowStartedAt: sql`IF(${windowExpired}, ${now}, ${authLoginAttempts.windowStartedAt})`
+    }
+  });
+  const result = await db.select().from(authLoginAttempts).where(eq(authLoginAttempts.bucketKey, bucketKey)).limit(1);
+  return result[0] ?? { attempts: 1, windowStartedAt: now };
+}
+async function clearAuthAttempt(bucketKey) {
+  const db = await getDb();
+  if (!db) return;
+  await db.delete(authLoginAttempts).where(eq(authLoginAttempts.bucketKey, bucketKey));
+}
+async function revokeUserSessions(openId) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.update(users).set({ sessionVersion: sql`${users.sessionVersion} + 1` }).where(eq(users.openId, openId));
+}
+async function saveBacktestRun(run) {
+  const db = await getDb();
+  if (!db) return null;
+  const result = await db.insert(backtestRuns).values(run);
+  return Number(result[0]?.insertId ?? 0);
+}
+async function listBacktestRuns(clientId, limit = 12) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select({
+    id: backtestRuns.id,
+    strategy: backtestRuns.strategy,
+    strategyLabel: backtestRuns.strategyLabel,
+    timeframe: backtestRuns.timeframe,
+    bars: backtestRuns.bars,
+    params: backtestRuns.params,
+    metrics: backtestRuns.metrics,
+    equity: backtestRuns.equity,
+    netProfit: backtestRuns.netProfit,
+    winRate: backtestRuns.winRate,
+    createdAt: backtestRuns.createdAt
+  }).from(backtestRuns).where(eq(backtestRuns.clientId, clientId)).orderBy(desc(backtestRuns.createdAt)).limit(limit);
+}
+async function deleteBacktestRun(clientId, id) {
+  const db = await getDb();
+  if (!db) return false;
+  await db.delete(backtestRuns).where(and(eq(backtestRuns.clientId, clientId), eq(backtestRuns.id, id)));
+  return true;
+}
+
+// server/_core/sdk.ts
+var isNonEmptyString = (value) => typeof value === "string" && value.length > 0;
+var EXCHANGE_TOKEN_PATH = `/webdev.v1.WebDevAuthPublicService/ExchangeToken`;
+var GET_USER_INFO_PATH = `/webdev.v1.WebDevAuthPublicService/GetUserInfo`;
+var GET_USER_INFO_WITH_JWT_PATH = `/webdev.v1.WebDevAuthPublicService/GetUserInfoWithJwt`;
+var OAuthService = class {
+  constructor(client) {
+    this.client = client;
+    if (!ENV.oAuthServerUrl) {
+      console.error("[OAuth] Provider configuration is unavailable.");
+    }
+  }
+  decodeState(state) {
+    return decodeOAuthState(state).redirectUri;
+  }
+  async getTokenByCode(code, state) {
+    const payload = {
+      clientId: ENV.appId,
+      grantType: "authorization_code",
+      code,
+      redirectUri: this.decodeState(state)
+    };
+    const { data } = await this.client.post(
+      EXCHANGE_TOKEN_PATH,
+      payload
+    );
+    return data;
+  }
+  async getUserInfoByToken(token) {
+    const { data } = await this.client.post(
+      GET_USER_INFO_PATH,
+      {
+        accessToken: token.accessToken
+      }
+    );
+    return data;
+  }
+};
+var createOAuthHttpClient = () => axios.create({
+  baseURL: ENV.oAuthServerUrl,
+  timeout: AXIOS_TIMEOUT_MS
+});
+var SDKServer = class {
+  client;
+  oauthService;
+  constructor(client = createOAuthHttpClient()) {
+    this.client = client;
+    this.oauthService = new OAuthService(this.client);
+  }
+  deriveLoginMethod(platforms, fallback) {
+    if (fallback && fallback.length > 0) return fallback;
+    if (!Array.isArray(platforms) || platforms.length === 0) return null;
+    const set = new Set(
+      platforms.filter((p) => typeof p === "string")
+    );
+    if (set.has("REGISTERED_PLATFORM_EMAIL")) return "email";
+    if (set.has("REGISTERED_PLATFORM_GOOGLE")) return "google";
+    if (set.has("REGISTERED_PLATFORM_APPLE")) return "apple";
+    if (set.has("REGISTERED_PLATFORM_MICROSOFT") || set.has("REGISTERED_PLATFORM_AZURE"))
+      return "microsoft";
+    if (set.has("REGISTERED_PLATFORM_GITHUB")) return "github";
+    const first = Array.from(set)[0];
+    return first ? first.toLowerCase() : null;
+  }
+  /**
+   * Exchange OAuth authorization code for access token
+   * @example
+   * const tokenResponse = await sdk.exchangeCodeForToken(code, state);
+   */
+  async exchangeCodeForToken(code, state) {
+    return this.oauthService.getTokenByCode(code, state);
+  }
+  /**
+   * Get user information using access token
+   * @example
+   * const userInfo = await sdk.getUserInfo(tokenResponse.accessToken);
+   */
+  async getUserInfo(accessToken) {
+    const data = await this.oauthService.getUserInfoByToken({
+      accessToken
+    });
+    const loginMethod = this.deriveLoginMethod(
+      data?.platforms,
+      data?.platform ?? data.platform ?? null
+    );
+    return {
+      ...data,
+      platform: loginMethod,
+      loginMethod
+    };
+  }
+  parseCookies(cookieHeader) {
+    if (!cookieHeader) {
+      return /* @__PURE__ */ new Map();
+    }
+    const parsed = parseCookieHeader(cookieHeader);
+    return new Map(Object.entries(parsed));
+  }
+  getSessionSecret() {
+    const secret = ENV.cookieSecret;
+    if (!secret) throw new Error("Session signing is unavailable");
+    return new TextEncoder().encode(secret);
+  }
+  /**
+   * Create a session token for a Manus user openId
+   * @example
+   * const sessionToken = await sdk.createSessionToken(userInfo.openId);
+   */
+  async createSessionToken(openId, options = {}) {
+    return this.signSession(
+      {
+        openId,
+        appId: ENV.appId,
+        name: options.name || "",
+        sessionVersion: options.sessionVersion ?? 0
+      },
+      options
+    );
+  }
+  async signSession(payload, options = {}) {
+    const issuedAt = Date.now();
+    const expiresInMs = options.expiresInMs ?? SESSION_TTL_MS;
+    const expirationSeconds = Math.floor((issuedAt + expiresInMs) / 1e3);
+    const secretKey = this.getSessionSecret();
+    return new SignJWT({
+      openId: payload.openId,
+      appId: payload.appId,
+      name: payload.name,
+      sessionVersion: payload.sessionVersion ?? 0
+    }).setProtectedHeader({ alg: "HS256", typ: "JWT" }).setIssuedAt(Math.floor(issuedAt / 1e3)).setExpirationTime(expirationSeconds).sign(secretKey);
+  }
+  async verifySession(cookieValue) {
+    if (!cookieValue) {
+      console.warn("[Auth] Missing session cookie");
+      return null;
+    }
+    try {
+      const secretKey = this.getSessionSecret();
+      const { payload } = await jwtVerify(cookieValue, secretKey, {
+        algorithms: ["HS256"]
+      });
+      const { openId, appId, name } = payload;
+      const sessionVersion = Number(payload.sessionVersion ?? 0);
+      if (!isNonEmptyString(openId) || !isNonEmptyString(appId) || appId !== ENV.appId || typeof name !== "string" || !Number.isSafeInteger(sessionVersion) || sessionVersion < 0) {
+        console.warn("[Auth] Session payload missing required fields");
+        return null;
+      }
+      return {
+        openId,
+        appId,
+        name,
+        sessionVersion
+      };
+    } catch (error) {
+      console.warn("[Auth] Session verification failed", String(error));
+      return null;
+    }
+  }
+  async getUserInfoWithJwt(jwtToken) {
+    const payload = {
+      jwtToken,
+      projectId: ENV.appId
+    };
+    const { data } = await this.client.post(
+      GET_USER_INFO_WITH_JWT_PATH,
+      payload
+    );
+    const loginMethod = this.deriveLoginMethod(
+      data?.platforms,
+      data?.platform ?? data.platform ?? null
+    );
+    return {
+      ...data,
+      platform: loginMethod,
+      loginMethod
+    };
+  }
+  async authenticateRequest(req) {
+    const cookies = this.parseCookies(req.headers.cookie);
+    let sessionToken = cookies.get(COOKIE_NAME);
+    if (!sessionToken && req.path.startsWith("/api/scheduled/")) {
+      const ticket = cookies.get("app_session_id");
+      const identity = await this.verifySession(ticket);
+      if (identity?.openId.startsWith(CRON_OPEN_ID_PREFIX))
+        sessionToken = ticket;
+    }
+    if (!sessionToken) {
+      const authHeader = req.headers.authorization;
+      if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
+        sessionToken = authHeader.slice(7);
+      }
+    }
+    const session = await this.verifySession(sessionToken);
+    if (!session) {
+      throw ForbiddenError("Invalid session cookie");
+    }
+    if (session.openId.startsWith(CRON_OPEN_ID_PREFIX)) {
+      const userInfo = await this.getUserInfoWithJwt(sessionToken ?? "");
+      const taskUid = userInfo.taskUid ?? null;
+      if (!taskUid) {
+        throw ForbiddenError("Cron session missing task_uid");
+      }
+      return buildCronUser(userInfo);
+    }
+    const sessionUserId = session.openId;
+    const signedInAt = /* @__PURE__ */ new Date();
+    let user = await getUserByOpenId(sessionUserId);
+    if (user && user.sessionVersion !== session.sessionVersion) {
+      throw ForbiddenError("Session has been revoked");
+    }
+    if (!user) {
+      try {
+        const userInfo = await this.getUserInfoWithJwt(sessionToken ?? "");
+        await upsertUser({
+          openId: userInfo.openId,
+          name: userInfo.name || null,
+          email: userInfo.email ?? null,
+          loginMethod: userInfo.loginMethod ?? userInfo.platform ?? null,
+          lastSignedIn: signedInAt
+        });
+        user = await getUserByOpenId(userInfo.openId);
+        if (user && user.sessionVersion !== session.sessionVersion) {
+          throw ForbiddenError("Session has been revoked");
+        }
+      } catch (error) {
+        console.error("[Auth] Failed to sync user from OAuth:", error);
+        throw ForbiddenError("Failed to sync user info");
+      }
+    }
+    if (!user) {
+      throw ForbiddenError("User not found");
+    }
+    await upsertUser({
+      openId: user.openId,
+      lastSignedIn: signedInAt
+    });
+    return user;
+  }
+};
+var CRON_OPEN_ID_PREFIX = "cron_";
+function buildCronUser(userInfo) {
+  const now = /* @__PURE__ */ new Date();
+  return {
+    id: -1,
+    openId: userInfo.openId,
+    name: userInfo.name || "Manus Scheduled Task",
+    email: null,
+    loginMethod: null,
+    role: "user",
+    createdAt: now,
+    updatedAt: now,
+    lastSignedIn: now,
+    taskUid: userInfo.taskUid ?? void 0,
+    isCron: true
+  };
+}
+var sdk = new SDKServer();
+
+// server/_core/localAuth.ts
+import {
+  createHmac,
+  randomBytes,
+  randomUUID,
+  scrypt as scryptCallback,
+  timingSafeEqual
+} from "node:crypto";
+import { TRPCError } from "@trpc/server";
+var SCRYPT_N = 1 << 15;
+var SCRYPT_R = 8;
+var SCRYPT_P = 1;
+var KEY_LENGTH = 64;
+var LOGIN_WINDOW_MS = 15 * 60 * 1e3;
+var LOGIN_MAX_ATTEMPTS = 10;
+var REGISTER_WINDOW_MS = 60 * 60 * 1e3;
+var REGISTER_MAX_ATTEMPTS = 5;
+var DUMMY_SALT = Buffer.from("xauterm-local-auth-dummy-salt", "utf8");
+function deriveKey(password, salt) {
+  return new Promise((resolve, reject) => {
+    scryptCallback(
+      password,
+      salt,
+      KEY_LENGTH,
+      {
+        N: SCRYPT_N,
+        r: SCRYPT_R,
+        p: SCRYPT_P,
+        maxmem: 64 * 1024 * 1024
+      },
+      (error, key) => error ? reject(error) : resolve(key)
+    );
+  });
+}
+function normalizeUsername(value) {
+  return value.trim().toLowerCase();
+}
+function validateUsername(value) {
+  return /^[a-z0-9][a-z0-9._-]{2,31}$/.test(value);
+}
+async function hashPassword(password) {
+  const salt = randomBytes(16);
+  const hash = await deriveKey(password, salt);
+  return `scrypt$${SCRYPT_N}$${SCRYPT_R}$${SCRYPT_P}$${salt.toString("hex")}$${hash.toString("hex")}`;
+}
+async function verifyPassword(password, encoded) {
+  if (!encoded) {
+    await deriveKey(password, DUMMY_SALT);
+    return false;
+  }
+  const [scheme, n, r, p, saltHex, expectedHex] = encoded.split("$");
+  if (scheme !== "scrypt" || n !== String(SCRYPT_N) || r !== String(SCRYPT_R) || p !== String(SCRYPT_P) || !saltHex || !expectedHex || !/^[a-f0-9]{32}$/.test(saltHex) || !/^[a-f0-9]{128}$/.test(expectedHex))
+    return false;
+  const expected = Buffer.from(expectedHex, "hex");
+  const actual = await deriveKey(password, Buffer.from(saltHex, "hex"));
+  return timingSafeEqual(actual, expected);
+}
+function getRateLimitKey(scope, ip) {
+  if (!ENV.cookieSecret) throw new Error("Session signing is unavailable");
+  return createHmac("sha256", ENV.cookieSecret).update(`${scope}:${ip}`).digest("hex");
+}
+function getClientIp(req) {
+  const vercelForwarded = process.env.VERCEL === "1" ? req.headers["x-vercel-forwarded-for"] : void 0;
+  const candidate = typeof vercelForwarded === "string" ? vercelForwarded.split(",")[0] : Array.isArray(vercelForwarded) ? vercelForwarded[0] : req.socket?.remoteAddress;
+  return (candidate ?? req.socket?.remoteAddress ?? "unknown").trim().slice(0, 128) || "unknown";
+}
+async function enforceRateLimit(scope, ip) {
+  const windowMs = scope === "login" ? LOGIN_WINDOW_MS : REGISTER_WINDOW_MS;
+  const maxAttempts = scope === "login" ? LOGIN_MAX_ATTEMPTS : REGISTER_MAX_ATTEMPTS;
+  const result = await consumeAuthAttempt(
+    getRateLimitKey(scope, ip),
+    windowMs
+  );
+  if (result.attempts > maxAttempts) {
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((result.windowStartedAt + windowMs - Date.now()) / 1e3)
+    );
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: `Terlalu banyak percobaan. Coba lagi dalam ${retryAfterSeconds} detik.`
+    });
+  }
+}
+async function clearLoginRateLimit(ip) {
+  await clearAuthAttempt(getRateLimitKey("login", ip));
+}
+async function createLocalAccount(username, password) {
+  const normalized = normalizeUsername(username);
+  if (!validateUsername(normalized)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Username harus 3\u201332 karakter: huruf, angka, titik, garis bawah, atau tanda hubung."
+    });
+  }
+  if (password.length < 10 || password.length > 128) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Password harus terdiri dari 10\u2013128 karakter."
+    });
+  }
+  const passwordHash = await hashPassword(password);
+  try {
+    const user = await createLocalUser({
+      openId: `local_${randomUUID().replaceAll("-", "")}`,
+      username: normalized,
+      name: normalized,
+      passwordHash,
+      loginMethod: "local-password",
+      lastSignedIn: /* @__PURE__ */ new Date(),
+      role: "user"
+    });
+    if (!user)
+      throw new Error("Account record could not be read after creation");
+    return user;
+  } catch (error) {
+    let cause = error;
+    let duplicate = false;
+    let databaseCode;
+    const visited = /* @__PURE__ */ new Set();
+    while (cause && typeof cause === "object" && !visited.has(cause)) {
+      visited.add(cause);
+      const record = cause;
+      if (typeof record.code === "string") databaseCode ??= record.code;
+      if (record.code === "ER_DUP_ENTRY" || Number(record.errno) === 1062) {
+        duplicate = true;
+        break;
+      }
+      cause = record.cause;
+    }
+    if (duplicate) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Username sudah terdaftar. Pilih Masuk untuk memakai akun ini."
+      });
+    }
+    console.error("[Auth] Local account registration failed", {
+      code: databaseCode ?? "unknown"
+    });
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Pendaftaran belum berhasil karena gangguan penyimpanan. Coba lagi nanti atau pilih Masuk jika akun sudah pernah dibuat."
+    });
+  }
+}
+
 // server/_core/trpc.ts
-import { initTRPC, TRPCError } from "@trpc/server";
+import { initTRPC, TRPCError as TRPCError2 } from "@trpc/server";
 import superjson from "superjson";
 var t = initTRPC.context().create({
   transformer: superjson
@@ -2502,7 +2616,7 @@ var publicProcedure = t.procedure;
 var requireUser = t.middleware(async (opts) => {
   const { ctx, next } = opts;
   if (!ctx.user) {
-    throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
+    throw new TRPCError2({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
   }
   return next({
     ctx: {
@@ -2516,7 +2630,7 @@ var adminProcedure = t.procedure.use(
   t.middleware(async (opts) => {
     const { ctx, next } = opts;
     if (!ctx.user || ctx.user.role !== "admin") {
-      throw new TRPCError({ code: "FORBIDDEN", message: NOT_ADMIN_ERR_MSG });
+      throw new TRPCError2({ code: "FORBIDDEN", message: NOT_ADMIN_ERR_MSG });
     }
     return next({
       ctx: {
@@ -2537,6 +2651,7 @@ var UA = "Mozilla/5.0 (compatible; XAUTerminal/1.0)";
 var SPOT_TTL = 2e4;
 var TICK_TTL = 800;
 var CANDLE_TTL = 15e3;
+var MAX_SPOT_AGE = 12e4;
 var BROKER_SPREAD = 0.2;
 async function fetchJson(url, timeout = 7e3) {
   const controller = new AbortController();
@@ -2554,23 +2669,27 @@ async function fetchJson(url, timeout = 7e3) {
 }
 function cached(ttl, loader) {
   let value = null;
-  let at = 0;
+  let fetchedAt = 0;
   let inflight = null;
   return async () => {
     const now = Date.now();
-    if (value !== null && now - at < ttl) return value;
-    if (inflight) return inflight;
-    inflight = loader().then((v) => {
-      value = v;
-      at = Date.now();
-      return v;
-    }).finally(() => {
-      inflight = null;
-    });
+    if (value !== null && now - fetchedAt < ttl)
+      return { value, fetchedAt, stale: false };
+    if (!inflight) {
+      const request = loader().then((v) => {
+        value = v;
+        fetchedAt = Date.now();
+        return v;
+      }).finally(() => {
+        inflight = null;
+      });
+      inflight = request;
+    }
     try {
-      return await inflight;
+      const fresh = await inflight;
+      return { value: fresh, fetchedAt, stale: false };
     } catch (error) {
-      if (value !== null) return value;
+      if (value !== null) return { value, fetchedAt, stale: true };
       throw error;
     }
   };
@@ -2617,10 +2736,12 @@ async function getQuote() {
     loadSpot(),
     loadTicker()
   ]);
-  const ticker = tickerResult.status === "fulfilled" ? tickerResult.value : null;
-  const spot = spotResult.status === "fulfilled" ? spotResult.value : null;
-  if (!ticker) {
-    if (!spot) throw new Error("Market data unavailable");
+  const tickerEntry = tickerResult.status === "fulfilled" ? tickerResult.value : null;
+  const spotEntry = spotResult.status === "fulfilled" ? spotResult.value : null;
+  const ticker = tickerEntry?.value ?? null;
+  const spot = spotEntry?.value ?? null;
+  if (!tickerEntry || !ticker) {
+    if (!spotEntry || !spot) throw new Error("Market data unavailable");
     const price2 = round2(spot.price);
     return {
       symbol: "XAU/USD",
@@ -2637,11 +2758,14 @@ async function getQuote() {
       volume: 0,
       spot: price2,
       ratio: 1,
-      updatedAt: Date.now(),
+      updatedAt: Math.min(spotEntry.fetchedAt, spot.updatedAt),
       source: "degraded"
     };
   }
-  const ratio = spot ? spot.price / ticker.last : 1;
+  const now = Date.now();
+  const spotCurrent = !!spot && !!spotEntry && !spotEntry.stale && spot.updatedAt <= now + 1e4 && now - spot.updatedAt <= MAX_SPOT_AGE;
+  const tickerCurrent = !tickerEntry.stale && ticker.at <= now + 1e4 && now - ticker.at <= MAX_SPOT_AGE;
+  const ratio = spotCurrent && spot ? spot.price / ticker.last : 1;
   const scale = (n) => round2(n * ratio);
   const price = scale(ticker.last);
   const feedSpread = Math.max(0.01, scale(ticker.ask) - scale(ticker.bid));
@@ -2661,10 +2785,15 @@ async function getQuote() {
     high: scale(ticker.high),
     low: scale(ticker.low),
     volume: Math.round(ticker.volume),
-    spot: spot ? round2(spot.price) : price,
+    spot: spotCurrent && spot ? round2(spot.price) : price,
     ratio: round6(ratio),
-    updatedAt: Date.now(),
-    source: spot ? "live" : "degraded"
+    updatedAt: Math.min(
+      tickerEntry.fetchedAt,
+      ticker.at,
+      spotCurrent && spotEntry && spot ? spotEntry.fetchedAt : now,
+      spotCurrent && spot ? spot.updatedAt : now
+    ),
+    source: spotCurrent && tickerCurrent && !tickerEntry.stale ? "live" : "degraded"
   };
 }
 async function binanceKlines(interval, limit, endTime) {
@@ -2785,7 +2914,7 @@ function isTimeframe(value) {
 }
 
 // server/direct/mexc.ts
-import { createHmac } from "node:crypto";
+import { createHmac as createHmac2 } from "node:crypto";
 import { z } from "zod";
 var BASE_URL = "https://api.mexc.com";
 var RECV_WINDOW = "10000";
@@ -2798,7 +2927,7 @@ var MEXCError = class extends Error {
   }
 };
 function mexcSignature(secret, timestamp2, accessKey, parameterString) {
-  return createHmac("sha256", secret).update(`${accessKey}${timestamp2}${parameterString}`).digest("hex");
+  return createHmac2("sha256", secret).update(`${accessKey}${timestamp2}${parameterString}`).digest("hex");
 }
 function toNumber(value) {
   const parsed = typeof value === "number" ? value : Number(value);
@@ -2908,8 +3037,11 @@ function normalizeMexcSymbol(symbol) {
 var detailSchema = z.object({
   symbol: z.string(),
   state: z.union([z.string(), z.number()]),
-  priceScale: z.number().int().nonnegative(),
-  volScale: z.number().int().nonnegative(),
+  contractSize: z.union([z.string(), z.number()]),
+  priceUnit: z.union([z.string(), z.number()]),
+  volUnit: z.union([z.string(), z.number()]),
+  takerFeeRate: z.union([z.string(), z.number()]),
+  apiAllowed: z.boolean(),
   minVol: z.union([z.string(), z.number()]),
   maxVol: z.union([z.string(), z.number()])
 });
@@ -2919,9 +3051,6 @@ var tickerSchema = z.object({
   lastPrice: z.union([z.string(), z.number()]).optional(),
   fairPrice: z.union([z.string(), z.number()]).optional()
 });
-function scaleValue(scale) {
-  return 10 ** -scale;
-}
 async function getDirectInstruments() {
   const details = await send("GET", "/api/v1/contract/detail");
   const list = z.array(z.unknown()).safeParse(details);
@@ -2949,9 +3078,11 @@ async function getDirectInstruments() {
     results.push({
       symbol: item.symbol,
       assetClass: SYMBOLS[item.symbol],
-      status: String(item.state).toLowerCase() === "0" || String(item.state).toLowerCase() === "enabled" ? "Trading" : String(item.state),
-      tickSize: scaleValue(item.priceScale),
-      qtyStep: scaleValue(item.volScale),
+      status: !item.apiAllowed ? "API_DISABLED" : String(item.state).toLowerCase() === "0" || String(item.state).toLowerCase() === "enabled" ? "Trading" : String(item.state),
+      tickSize: toNumber(item.priceUnit),
+      contractSize: toNumber(item.contractSize),
+      takerFeeRate: toNumber(item.takerFeeRate),
+      qtyStep: toNumber(item.volUnit),
       minQty: toNumber(item.minVol),
       maxQty: toNumber(item.maxVol),
       bid: price.success ? toNumber(price.data.bid1) : null,
@@ -3092,17 +3223,17 @@ async function placeDirectOrder(credentials, order) {
 }
 
 // server/direct/service.ts
-import { createHash as createHash2, randomUUID } from "node:crypto";
+import { createHash as createHash2, randomUUID as randomUUID2 } from "node:crypto";
 
 // server/direct/store.ts
-import { and as and2, desc as desc2, eq as eq2, inArray, isNull, lt, or, sql as sql2 } from "drizzle-orm";
+import { and as and2, desc as desc2, eq as eq2, inArray, isNull, lt as lt2, or, sql as sql2 } from "drizzle-orm";
 
 // server/direct/crypto.ts
 import {
   createCipheriv,
   createDecipheriv,
   createHash,
-  randomBytes
+  randomBytes as randomBytes2
 } from "node:crypto";
 var VERSION = "v1";
 var SecretBoxError = class extends Error {
@@ -3130,7 +3261,7 @@ function encryptionKey() {
   return key;
 }
 function sealSecret(plain, associatedData) {
-  const iv = randomBytes(12);
+  const iv = randomBytes2(12);
   const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);
   cipher.setAAD(Buffer.from(associatedData, "utf8"));
   const encrypted = Buffer.concat([
@@ -3463,7 +3594,7 @@ async function claimAutoConfig(id, token, leaseUntil) {
         eq2(directAutoConfigs.state, "running"),
         or(
           isNull(directAutoConfigs.leaseUntil),
-          lt(directAutoConfigs.leaseUntil, Date.now())
+          lt2(directAutoConfigs.leaseUntil, Date.now())
         )
       )
     );
@@ -3758,7 +3889,7 @@ async function getDirectMarket() {
 }
 function validateOrderShape(instrument, order) {
   const { qty, side, stopLoss, takeProfit } = order;
-  if (instrument.status !== "Trading" || !Number.isFinite(instrument.tickSize) || instrument.tickSize <= 0 || !Number.isFinite(instrument.qtyStep) || instrument.qtyStep <= 0 || !Number.isFinite(instrument.minQty) || !Number.isFinite(instrument.maxQty) || instrument.minQty <= 0 || instrument.maxQty < instrument.minQty) {
+  if (instrument.status !== "Trading" || !Number.isFinite(instrument.tickSize) || instrument.tickSize <= 0 || !Number.isFinite(instrument.contractSize) || instrument.contractSize <= 0 || !Number.isFinite(instrument.takerFeeRate) || instrument.takerFeeRate < 0 || !Number.isFinite(instrument.qtyStep) || instrument.qtyStep <= 0 || !Number.isFinite(instrument.minQty) || !Number.isFinite(instrument.maxQty) || instrument.minQty <= 0 || instrument.maxQty < instrument.minQty) {
     throw new DirectTradeError(
       "Instrumen exchange tidak sedang tradeable.",
       "INSTRUMENT_NOT_TRADEABLE"
@@ -3808,7 +3939,7 @@ function validateOrderShape(instrument, order) {
       "INVALID_TARGET"
     );
   }
-  const notional = rounded * reference;
+  const notional = rounded * instrument.contractSize * reference;
   if (notional > ENV.directMaxNotionalUsdt) {
     throw new DirectTradeError(
       `Notional ${notional.toFixed(2)} USDT melebihi batas ${ENV.directMaxNotionalUsdt} USDT.`,
@@ -3897,14 +4028,20 @@ function signalQty(equity, riskPct, signal, instrument) {
     return null;
   const stopDistance = Math.abs(executableEntry - signal.stop);
   if (!Number.isFinite(stopDistance) || stopDistance <= 0) return null;
+  if (!Number.isFinite(instrument.contractSize) || instrument.contractSize <= 0 || !Number.isFinite(instrument.takerFeeRate) || instrument.takerFeeRate < 0) {
+    return null;
+  }
   const riskCash = equity * riskPct / 100;
   if (!Number.isFinite(riskCash) || riskCash <= 0) return null;
-  const raw = Math.min(instrument.maxQty, riskCash / stopDistance);
+  const riskPerContract = stopDistance * instrument.contractSize + (executableEntry + signal.stop) * instrument.contractSize * instrument.takerFeeRate;
+  if (!Number.isFinite(riskPerContract) || riskPerContract <= 0) return null;
+  const raw = Math.min(instrument.maxQty, riskCash / riskPerContract);
   const qty = roundToStep(raw, instrument.qtyStep);
   if (!Number.isFinite(qty) || qty < instrument.minQty) return null;
-  if (qty * stopDistance > riskCash + 1e-9) return null;
-  const price = instrument.ask ?? instrument.mark ?? 0;
-  if (price > 0 && qty * price > ENV.directMaxNotionalUsdt) return null;
+  if (qty * riskPerContract > riskCash + 1e-9) return null;
+  if (executableEntry > 0 && qty * instrument.contractSize * executableEntry > ENV.directMaxNotionalUsdt) {
+    return null;
+  }
   return qty;
 }
 var TIMEFRAME_MS = {
@@ -4094,7 +4231,7 @@ async function tickAutoTrade(options) {
   }
   const results = [];
   for (const config of configs) {
-    const leaseToken = randomUUID();
+    const leaseToken = randomUUID2();
     const claimed = await claimAutoConfig(
       config.id,
       leaseToken,
@@ -4193,19 +4330,85 @@ var jsonText = (max) => z2.string().max(max).refine((value) => {
 var directSymbolSchema = z2.enum(["XAUT_USDT", "PAXG_USDT", "BTC_USDT"]);
 function mapDirectError(error) {
   if (error instanceof DirectTradeError || error instanceof DirectStoreError) {
-    throw new TRPCError2({
+    throw new TRPCError3({
       code: "PRECONDITION_FAILED",
       message: error.message
     });
   }
   if (error instanceof MEXCError) {
-    throw new TRPCError2({ code: "BAD_GATEWAY", message: error.message });
+    throw new TRPCError3({ code: "BAD_GATEWAY", message: error.message });
   }
   throw error;
 }
 var appRouter = router({
   auth: router({
-    me: publicProcedure.query((opts) => opts.ctx.user),
+    me: publicProcedure.query(({ ctx }) => {
+      const user = ctx.user;
+      if (!user) return null;
+      return {
+        id: user.id,
+        username: user.username,
+        name: user.name,
+        email: user.email,
+        loginMethod: user.loginMethod,
+        role: user.role
+      };
+    }),
+    register: publicProcedure.input(
+      z2.object({
+        username: z2.string().trim().min(3).max(32),
+        password: z2.string().min(10).max(128)
+      })
+    ).mutation(async ({ ctx, input }) => {
+      const ip = getClientIp(ctx.req);
+      await enforceRateLimit("register", ip);
+      const user = await createLocalAccount(input.username, input.password);
+      const token = await sdk.createSessionToken(user.openId, {
+        name: user.name ?? user.username ?? "",
+        expiresInMs: SESSION_TTL_MS,
+        sessionVersion: user.sessionVersion
+      });
+      ctx.res.cookie(COOKIE_NAME, token, {
+        ...getSessionCookieOptions(ctx.req),
+        maxAge: SESSION_TTL_MS
+      });
+      return { success: true };
+    }),
+    login: publicProcedure.input(
+      z2.object({
+        username: z2.string().trim().min(1).max(32),
+        password: z2.string().min(1).max(128)
+      })
+    ).mutation(async ({ ctx, input }) => {
+      const ip = getClientIp(ctx.req);
+      await enforceRateLimit("login", ip);
+      const user = await getUserByUsername(normalizeUsername(input.username));
+      const passwordMatches = await verifyPassword(
+        input.password,
+        user?.passwordHash ?? null
+      );
+      if (!user || !user.passwordHash || !passwordMatches) {
+        throw new TRPCError3({
+          code: "UNAUTHORIZED",
+          message: "Username atau password tidak cocok."
+        });
+      }
+      await clearLoginRateLimit(ip);
+      await upsertUser({
+        openId: user.openId,
+        lastSignedIn: /* @__PURE__ */ new Date()
+      });
+      const token = await sdk.createSessionToken(user.openId, {
+        name: user.name ?? user.username ?? "",
+        expiresInMs: SESSION_TTL_MS,
+        sessionVersion: user.sessionVersion
+      });
+      ctx.res.cookie(COOKIE_NAME, token, {
+        ...getSessionCookieOptions(ctx.req),
+        maxAge: SESSION_TTL_MS
+      });
+      return { success: true };
+    }),
     logout: protectedProcedure.mutation(async ({ ctx }) => {
       await revokeUserSessions(ctx.user.openId);
       const cookieOptions = getSessionCookieOptions(ctx.req);
@@ -4247,7 +4450,7 @@ var appRouter = router({
         mapDirectError(error);
       }
     }),
-    market: protectedProcedure.query(async () => {
+    market: publicProcedure.query(async () => {
       try {
         return await getDirectMarket();
       } catch (error) {
@@ -4387,7 +4590,7 @@ async function createContext(opts) {
 }
 
 // server/_core/automation.ts
-import { createHmac as createHmac2, timingSafeEqual } from "node:crypto";
+import { createHmac as createHmac3, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 var MAX_CLOCK_SKEW_MS = 5 * 6e4;
 var MIN_REQUEST_INTERVAL_MS = 3e4;
 var inFlight = false;
@@ -4396,10 +4599,10 @@ var seenSignatures = /* @__PURE__ */ new Map();
 function safeEqual(left, right) {
   const a = Buffer.from(left, "utf8");
   const b = Buffer.from(right, "utf8");
-  return a.length === b.length && timingSafeEqual(a, b);
+  return a.length === b.length && timingSafeEqual2(a, b);
 }
 function signatureFor(secret, timestamp2, body) {
-  return createHmac2("sha256", secret).update(`${timestamp2}.${body}`, "utf8").digest("hex");
+  return createHmac3("sha256", secret).update(`${timestamp2}.${body}`, "utf8").digest("hex");
 }
 function pruneReplayCache(now) {
   for (const [signature, expiresAt] of seenSignatures) {
@@ -4527,21 +4730,21 @@ async function createApiApp() {
   app.use(express.json({ limit: "2mb" }));
   app.use(express.urlencoded({ limit: "128kb", extended: true }));
   registerHealthRoutes(app);
-  app.get("/api/platform/config.js", (_req, res) => {
-    res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
-  });
-  registerOAuthRoutes(app);
   registerAutomationRoutes(app);
   const rate = /* @__PURE__ */ new Map();
   app.use("/api/trpc", (req, res, next) => {
     const now = Date.now();
-    const key = req.ip || req.socket.remoteAddress || "unknown";
+    const key = getClientIp(req);
     const current = rate.get(key);
     if (!current || now - current.startedAt >= 6e4) {
       rate.set(key, { startedAt: now, count: 1 });
     } else {
       current.count++;
       if (current.count > 180) {
+        res.setHeader(
+          "Retry-After",
+          String(Math.max(1, Math.ceil((current.startedAt + 6e4 - now) / 1e3)))
+        );
         res.status(429).json({ error: "Too many requests" });
         return;
       }

@@ -31,9 +31,11 @@ const instrument: DirectInstrument = {
   assetClass: "xau",
   status: "Trading",
   tickSize: 0.01,
-  qtyStep: 0.001,
-  minQty: 0.001,
-  maxQty: 100,
+  contractSize: 0.001,
+  takerFeeRate: 0.0004,
+  qtyStep: 1,
+  minQty: 1,
+  maxQty: 1_000_000,
   bid: 2400,
   ask: 2400.5,
   last: 2400.2,
@@ -104,12 +106,13 @@ describe("direct order validation", () => {
     expect(
       validateOrderShape(instrument, {
         side: "buy",
-        qty: 0.01,
+        qty: 1,
         stopLoss: 2380,
         takeProfit: 2450,
       })
     ).toMatchObject({
-      qty: 0.01,
+      qty: 1,
+      notional: 2.4005,
     });
   });
 
@@ -117,7 +120,7 @@ describe("direct order validation", () => {
     expect(() =>
       validateOrderShape(instrument, {
         side: "buy",
-        qty: 0.01,
+        qty: 1,
         stopLoss: 2410,
         takeProfit: null,
       })
@@ -125,7 +128,7 @@ describe("direct order validation", () => {
     expect(() =>
       validateOrderShape(instrument, {
         side: "sell",
-        qty: 0.01,
+        qty: 1,
         stopLoss: 2390,
         takeProfit: null,
       })
@@ -145,7 +148,7 @@ describe("direct order validation", () => {
     expect(() =>
       validateOrderShape(instrument, {
         side: "buy",
-        qty: 0.01,
+        qty: 5,
         stopLoss: null,
         takeProfit: null,
       })
@@ -172,15 +175,21 @@ describe("auto-trade safety helpers", () => {
   };
 
   it("does not round a risk-sized quantity up to the exchange minimum", () => {
-    const minSizeInstrument = { ...instrument, qtyStep: 0.01, minQty: 0.01 };
+    const minSizeInstrument = { ...instrument, qtyStep: 100, minQty: 100 };
     expect(signalQty(10, 1, signal, minSizeInstrument)).toBeNull();
   });
 
-  it("floors a valid quantity and keeps modeled stop loss within budget", () => {
+  it("sizes contract quantity with contract size and round-trip taker fees", () => {
     vi.stubEnv("DIRECT_MAX_NOTIONAL_USDT", "500");
     const qty = signalQty(100, 1, signal, instrument);
-    expect(qty).toBe(0.048);
-    expect(qty! * (instrument.ask! - signal.stop)).toBeLessThanOrEqual(1);
+    expect(qty).not.toBeNull();
+    const riskPerContract =
+      (instrument.ask! - signal.stop) * instrument.contractSize +
+      (instrument.ask! + signal.stop) *
+        instrument.contractSize *
+        instrument.takerFeeRate;
+    expect(qty! * riskPerContract).toBeLessThanOrEqual(1);
+    expect(qty! * instrument.contractSize * instrument.ask!).toBeLessThan(500);
   });
 
   it("uses only fully closed bars and rejects stale latest bars", () => {

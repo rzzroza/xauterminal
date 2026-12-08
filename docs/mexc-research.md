@@ -12,6 +12,10 @@ Verified 2026-12-05 from official sources:
 Public endpoint check:
 `GET https://api.mexc.com/api/v1/contract/detail` returned these relevant futures contracts with `state=0` and `apiAllowed=true`: `XAUT_USDT`, `PAXG_USDT`, `XAUT_USDC`, `XAUT_USD1` (also non-trading gold-related contracts). XAUT_USDT has settle coin USDT, volume unit 1, price unit 0.01 in the observed response. Treat this as discovery data, not a guarantee for every account/region.
 
+Contract sizing verification on 2026-12-08:
+- Official [contract info](https://www.mexc.com/api-docs/futures/market-endpoints/get-contract-info) defines `contractSize` as contract size, `volUnit` as the quantity step, and `minVol`/`maxVol` as order-size limits in contracts. The official [place order API](https://www.mexc.com/api-docs/futures/account-and-trading-endpoints/place-order) names `vol` as order quantity and supports market orders.
+- Read-only [XAUT_USDT contract metadata](https://contract.mexc.com/api/v1/contract/detail/country?symbol=XAUT_USDT) returned `contractSize=0.001`, `volUnit=1`, `minVol=1`, `priceUnit=0.01`, `takerFeeRate=0.0004`, `makerFeeRate=0.0001`, `state=0`, and `apiAllowed=true`. These are observed values and may change. The adapter now uses contract size for notional and stop-risk calculations, and current taker fee metadata for round-trip fee reserve. Funding, slippage, fills, stop execution, and `externalOid` behavior remain unverified end-to-end; this metadata check alone does not make Live ready.
+
 Project status at research time:
 - Direct backend is Bybit-specific (`server/direct/bybit.ts`, hardcoded exchange="bybit" in store/service).
 - User requested remove Valetax/MT4/MT5/cTrader login methods and focus on MEXC auto-trade.

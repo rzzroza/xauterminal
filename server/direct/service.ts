@@ -168,6 +168,10 @@ export function validateOrderShape(
     instrument.status !== "Trading" ||
     !Number.isFinite(instrument.tickSize) ||
     instrument.tickSize <= 0 ||
+    !Number.isFinite(instrument.contractSize) ||
+    instrument.contractSize <= 0 ||
+    !Number.isFinite(instrument.takerFeeRate) ||
+    instrument.takerFeeRate < 0 ||
     !Number.isFinite(instrument.qtyStep) ||
     instrument.qtyStep <= 0 ||
     !Number.isFinite(instrument.minQty) ||
@@ -231,7 +235,7 @@ export function validateOrderShape(
       "INVALID_TARGET"
     );
   }
-  const notional = rounded * reference;
+  const notional = rounded * instrument.contractSize * reference;
   if (notional > ENV.directMaxNotionalUsdt) {
     throw new DirectTradeError(
       `Notional ${notional.toFixed(2)} USDT melebihi batas ${ENV.directMaxNotionalUsdt} USDT.`,
@@ -352,14 +356,33 @@ export function signalQty(
     return null;
   const stopDistance = Math.abs(executableEntry - signal.stop);
   if (!Number.isFinite(stopDistance) || stopDistance <= 0) return null;
+  if (
+    !Number.isFinite(instrument.contractSize) ||
+    instrument.contractSize <= 0 ||
+    !Number.isFinite(instrument.takerFeeRate) ||
+    instrument.takerFeeRate < 0
+  ) {
+    return null;
+  }
   const riskCash = (equity * riskPct) / 100;
   if (!Number.isFinite(riskCash) || riskCash <= 0) return null;
-  const raw = Math.min(instrument.maxQty, riskCash / stopDistance);
+  const riskPerContract =
+    stopDistance * instrument.contractSize +
+    (executableEntry + signal.stop) *
+      instrument.contractSize *
+      instrument.takerFeeRate;
+  if (!Number.isFinite(riskPerContract) || riskPerContract <= 0) return null;
+  const raw = Math.min(instrument.maxQty, riskCash / riskPerContract);
   const qty = roundToStep(raw, instrument.qtyStep);
   if (!Number.isFinite(qty) || qty < instrument.minQty) return null;
-  if (qty * stopDistance > riskCash + 1e-9) return null;
-  const price = instrument.ask ?? instrument.mark ?? 0;
-  if (price > 0 && qty * price > ENV.directMaxNotionalUsdt) return null;
+  if (qty * riskPerContract > riskCash + 1e-9) return null;
+  if (
+    executableEntry > 0 &&
+    qty * instrument.contractSize * executableEntry >
+      ENV.directMaxNotionalUsdt
+  ) {
+    return null;
+  }
   return qty;
 }
 

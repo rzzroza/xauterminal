@@ -148,6 +148,8 @@ export type DirectInstrument = {
   assetClass: "xau" | "btc";
   status: string;
   tickSize: number;
+  contractSize: number;
+  takerFeeRate: number;
   qtyStep: number;
   minQty: number;
   maxQty: number;
@@ -176,8 +178,11 @@ export function normalizeMexcSymbol(symbol: string) {
 const detailSchema = z.object({
   symbol: z.string(),
   state: z.union([z.string(), z.number()]),
-  priceScale: z.number().int().nonnegative(),
-  volScale: z.number().int().nonnegative(),
+  contractSize: z.union([z.string(), z.number()]),
+  priceUnit: z.union([z.string(), z.number()]),
+  volUnit: z.union([z.string(), z.number()]),
+  takerFeeRate: z.union([z.string(), z.number()]),
+  apiAllowed: z.boolean(),
   minVol: z.union([z.string(), z.number()]),
   maxVol: z.union([z.string(), z.number()]),
 });
@@ -187,10 +192,6 @@ const tickerSchema = z.object({
   lastPrice: z.union([z.string(), z.number()]).optional(),
   fairPrice: z.union([z.string(), z.number()]).optional(),
 });
-
-function scaleValue(scale: number) {
-  return 10 ** -scale;
-}
 
 export async function getDirectInstruments(): Promise<DirectInstrument[]> {
   const details = await send("GET", "/api/v1/contract/detail");
@@ -220,12 +221,16 @@ export async function getDirectInstruments(): Promise<DirectInstrument[]> {
       symbol: item.symbol,
       assetClass: SYMBOLS[item.symbol],
       status:
-        String(item.state).toLowerCase() === "0" ||
-        String(item.state).toLowerCase() === "enabled"
-          ? "Trading"
-          : String(item.state),
-      tickSize: scaleValue(item.priceScale),
-      qtyStep: scaleValue(item.volScale),
+        !item.apiAllowed
+          ? "API_DISABLED"
+          : String(item.state).toLowerCase() === "0" ||
+              String(item.state).toLowerCase() === "enabled"
+            ? "Trading"
+            : String(item.state),
+      tickSize: toNumber(item.priceUnit),
+      contractSize: toNumber(item.contractSize),
+      takerFeeRate: toNumber(item.takerFeeRate),
+      qtyStep: toNumber(item.volUnit),
       minQty: toNumber(item.minVol),
       maxQty: toNumber(item.maxVol),
       bid: price.success ? toNumber(price.data.bid1) : null,
