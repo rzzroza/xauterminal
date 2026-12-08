@@ -109,7 +109,7 @@ export const DEFAULT_PARAMS: StrategyParams = {
 
 export type ParamKey = keyof StrategyParams;
 
-export type ParamDef = {
+type ParamDef = {
   label: string;
   hint?: string;
   min: number;
@@ -349,7 +349,7 @@ export type Trade = {
   bars: number;
 };
 
-export type OpenPosition = {
+type OpenPosition = {
   side: Side;
   entry: number;
   sl: number;
@@ -358,7 +358,7 @@ export type OpenPosition = {
   entryIndex: number;
 };
 
-export type BarState = {
+type BarState = {
   equity: number;
   pos: OpenPosition | null;
   closed: number[];

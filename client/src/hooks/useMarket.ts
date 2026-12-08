@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
-import type { Candle, Timeframe } from "@/lib/engine";
 
 export type Quote = {
   symbol: "XAU/USD";
@@ -60,80 +59,6 @@ export function useQuote() {
     refetch: query.refetch,
   };
 }
-
-export function useCandles(interval: Timeframe, limit: number) {
-  const query = trpc.market.candles.useQuery(
-    { interval, limit },
-    {
-      refetchInterval: 15_000,
-      refetchOnWindowFocus: false,
-      retry: 1,
-      staleTime: 5_000,
-    }
-  );
-  const [candles, setCandles] = useState<Candle[]>([]);
-
-  // drop the previous interval's series so a switch never mixes timeframes
-  useEffect(() => {
-    setCandles([]);
-  }, [interval]);
-
-  useEffect(() => {
-    if (query.data?.candles?.length) setCandles(query.data.candles);
-  }, [query.data]);
-
-  return {
-    candles,
-    ratio: query.data?.ratio ?? 1,
-    source: query.data?.source ?? null,
-    isLoading: query.isLoading,
-    isError: query.isError,
-    refetch: query.refetch,
-  };
-}
-
-/** Blend the live tick into the forming candle so the chart breathes between polls. */
-export function withLivePrice(
-  candles: Candle[],
-  price: number | null | undefined,
-  intervalMs: number
-): Candle[] {
-  if (
-    !candles.length ||
-    price === null ||
-    price === undefined ||
-    !Number.isFinite(price)
-  )
-    return candles;
-  const last = candles[candles.length - 1];
-  const bucket = Math.floor(Date.now() / intervalMs) * intervalMs;
-  const out = candles.slice();
-  if (bucket > last.t) {
-    out.push({
-      t: bucket,
-      o: last.c,
-      h: Math.max(last.c, price),
-      l: Math.min(last.c, price),
-      c: price,
-      v: 0,
-    });
-    return out.slice(-400);
-  }
-  out[out.length - 1] = {
-    ...last,
-    c: price,
-    h: Math.max(last.h, price),
-    l: Math.min(last.l, price),
-  };
-  return out;
-}
-
-export const intervalMs: Record<Timeframe, number> = {
-  "1m": 60_000,
-  "5m": 300_000,
-  "15m": 900_000,
-  "1h": 3_600_000,
-};
 
 export function useClientId() {
   return useMemo(() => {

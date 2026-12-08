@@ -295,17 +295,6 @@ export async function upsertAutoConfig(
   });
 }
 
-export async function updateAutoConfig(
-  id: string,
-  patch: Partial<typeof directAutoConfigs.$inferInsert>
-) {
-  const db = await requireDb();
-  await db
-    .update(directAutoConfigs)
-    .set(patch)
-    .where(eq(directAutoConfigs.id, id));
-}
-
 export async function stopAutoConfig(id: string, userId: string) {
   const db = await requireDb();
   return db.transaction(async tx => {
@@ -759,13 +748,6 @@ export async function reconcileAutoOrders(input: {
 }
 
 /* -------------------------------- audit log ------------------------------- */
-
-export async function logDirectOrder(
-  entry: typeof directOrderLogs.$inferInsert
-) {
-  const db = await requireDb();
-  await db.insert(directOrderLogs).values(entry);
-}
 
 export async function listDirectOrderLogs(userId: string, limit = 25) {
   const db = await requireDb();

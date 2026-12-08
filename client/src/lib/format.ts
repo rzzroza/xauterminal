@@ -1,10 +1,6 @@
-export const priceFmt = new Intl.NumberFormat("en-US", {
+const priceFmt = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
-});
-
-export const intFmt = new Intl.NumberFormat("id-ID", {
-  maximumFractionDigits: 0,
 });
 
 export function fmtPrice(n: number | null | undefined): string {
@@ -56,7 +52,7 @@ export function fmtClockUtc(t: number): string {
   ).padStart(2, "0")}`;
 }
 
-export function toneFor(n: number): "up" | "down" | "flat" {
+function toneFor(n: number): "up" | "down" | "flat" {
   if (n > 0.0000001) return "up";
   if (n < -0.0000001) return "down";
   return "flat";

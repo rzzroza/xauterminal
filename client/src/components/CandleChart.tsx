@@ -11,7 +11,7 @@ export type ChartMarker = {
   label?: string;
 };
 
-export type ChartPosition = {
+type ChartPosition = {
   side: "buy" | "sell";
   entry: number;
   sl: number | null;

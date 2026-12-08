@@ -116,45 +116,6 @@ export function Segmented<T extends string>({
   );
 }
 
-export function Toggle({
-  checked,
-  onChange,
-  label,
-}: {
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className="group inline-flex min-h-11 min-w-11 items-center gap-2"
-    >
-      <span
-        className={`relative h-[14px] w-[26px] border transition-colors ${
-          checked
-            ? "border-[var(--amber)] bg-[var(--amber-soft)]"
-            : "border-[var(--hair-strong)] bg-transparent"
-        }`}
-      >
-        <span
-          className={`absolute top-[2px] h-[8px] w-[8px] transition-all ${
-            checked
-              ? "left-[14px] bg-[var(--amber)]"
-              : "left-[2px] bg-[var(--muted-foreground)]"
-          }`}
-        />
-      </span>
-      <span className={`label ${checked ? "text-[var(--foreground)]" : ""}`}>
-        {label}
-      </span>
-    </button>
-  );
-}
-
 export function StatusPill({
   tone,
   children,
