@@ -656,30 +656,39 @@ export default function Backtest() {
 
           {view && result && (
             <>
-              <div className="grid grid-cols-2 border border-[var(--hair)] bg-[var(--panel)] sm:grid-cols-4 xl:grid-cols-7">
+              <Panel
+                title="Ringkasan hasil"
+                meta="7 metrik simulasi"
+                bodyClassName="grid grid-cols-2 gap-px bg-[var(--hair)] sm:grid-cols-3 xl:grid-cols-7"
+              >
                 <StatCell
+                  className="bg-[var(--panel)]"
                   label="Net profit"
                   value={fmtMoney(view.metrics.netProfit)}
                   tone={view.metrics.netProfit >= 0 ? "up" : "down"}
                   hint={fmtPct(view.metrics.returnPct)}
                 />
                 <StatCell
+                  className="bg-[var(--panel)]"
                   label="Win rate"
                   value={`${view.metrics.winRate.toFixed(1)}%`}
                   hint={`${view.metrics.wins}W / ${view.metrics.losses}L`}
                 />
                 <StatCell
+                  className="bg-[var(--panel)]"
                   label="Profit factor"
                   value={pf}
                   hint="gross win/loss"
                 />
                 <StatCell
+                  className="bg-[var(--panel)]"
                   label="Max drawdown"
                   value={fmtMoney(view.metrics.maxDrawdown)}
                   tone="down"
                   hint={`${view.metrics.maxDrawdownPct.toFixed(2)}%`}
                 />
                 <StatCell
+                  className="bg-[var(--panel)]"
                   label="Sharpe"
                   value={sharpe}
                   tone={
@@ -692,24 +701,26 @@ export default function Backtest() {
                   hint="harian × √252"
                 />
                 <StatCell
+                  className="bg-[var(--panel)]"
                   label="Trades"
                   value={String(view.metrics.trades)}
                   hint={`exposure ${view.metrics.exposure.toFixed(0)}%`}
                 />
                 <StatCell
+                  className="col-span-2 bg-[var(--panel)] sm:col-span-3 xl:col-span-1"
                   label="Expectancy"
                   value={fmtMoney(view.metrics.expectancy)}
                   tone={view.metrics.expectancy >= 0 ? "up" : "down"}
                   hint={`avg W ${fmtMoney(view.metrics.avgWin)}`}
                 />
-              </div>
+              </Panel>
 
               <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
                 <Panel
                   title="Equity curve"
                   meta={`${fmtMoney(view.metrics.finalEquity)} dari ${fmtMoney(result.config.balance)}`}
                   action={
-                    <div className="flex flex-wrap justify-end gap-1.5">
+                    <div className="flex w-full flex-wrap gap-1.5 sm:w-auto sm:justify-end">
                       <button
                         type="button"
                         onClick={() => {
@@ -719,7 +730,7 @@ export default function Backtest() {
                           );
                           window.location.assign("/live");
                         }}
-                        className="btn-amber min-h-11 px-2 py-1"
+                        className="btn-amber min-h-11 flex-1 px-2 py-1 sm:flex-none"
                       >
                         Gunakan di Live
                       </button>
@@ -728,14 +739,14 @@ export default function Backtest() {
                           type="button"
                           onClick={save}
                           disabled={saving}
-                          className="btn-amber min-h-11 px-2 py-1 disabled:opacity-50"
+                          className="btn-amber min-h-11 flex-1 px-2 py-1 disabled:opacity-50 sm:flex-none"
                         >
                           {saving ? "Menyimpan…" : "Simpan ke vault"}
                         </button>
                       ) : (
                         <Link
                           href="/login?next=%2Fbacktest"
-                          className="btn-ghost inline-flex min-h-11 items-center px-2 py-1"
+                          className="btn-ghost inline-flex min-h-11 flex-1 items-center justify-center px-2 py-1 sm:flex-none"
                         >
                           Masuk untuk menyimpan
                         </Link>

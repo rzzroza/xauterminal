@@ -19,7 +19,7 @@ export function Panel({
 }) {
   return (
     <section
-      className={`panel relative ${bracket ? "corner-bracket" : ""} ${className}`}
+      className={`panel relative min-w-0 ${bracket ? "corner-bracket" : ""} ${className}`}
     >
       {title && (
         <header className="panel-head flex-wrap">

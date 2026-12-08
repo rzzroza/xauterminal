@@ -460,17 +460,27 @@ export default function DirectTrading() {
               </div>
             ) : connected && balance ? (
               <>
-                <div className="grid grid-cols-2">
-                  <StatCell label="Equity" value={fmtMoney(balance.equity)} />
+                <div className="grid grid-cols-2 gap-px bg-[var(--hair)]">
                   <StatCell
+                    className="bg-[var(--panel)]"
+                    label="Equity"
+                    value={fmtMoney(balance.equity)}
+                  />
+                  <StatCell
+                    className="bg-[var(--panel)]"
                     label="Wallet"
                     value={fmtMoney(balance.walletBalance)}
                   />
                   <StatCell
+                    className="bg-[var(--panel)]"
                     label="Available"
                     value={fmtMoney(balance.availableBalance)}
                   />
-                  <StatCell label="USDT" value={fmtMoney(balance.usdt)} />
+                  <StatCell
+                    className="bg-[var(--panel)]"
+                    label="USDT"
+                    value={fmtMoney(balance.usdt)}
+                  />
                 </div>
                 <div className="border-t border-[var(--hair)] p-3">
                   <button
