@@ -6,6 +6,7 @@ import Home from "@/pages/Home";
 import NotFound from "@/pages/NotFound";
 import { Redirect, Route, Switch } from "wouter";
 import Login from "@/pages/Login";
+import WorkflowStep from "@/pages/WorkflowStep";
 import { useAuth } from "@/_core/hooks/useAuth";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
@@ -90,6 +91,7 @@ function Router() {
           <Redirect to="/live" />
         </Route>
         <Route path="/backtest" component={Backtest} />
+        <Route path="/alur/:step" component={WorkflowStep} />
         <Route path="/404" component={NotFound} />
         <Route component={NotFound} />
       </Switch>

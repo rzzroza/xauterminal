@@ -4,6 +4,7 @@ import { useQuote } from "@/hooks/useMarket";
 import { Panel, StatCell } from "@/components/ui-kit";
 import { fmtPct, fmtPrice } from "@/lib/format";
 import TerminalShell from "@/components/TerminalShell";
+import { WORKFLOW_STEPS, workflowHref } from "@/lib/workflow";
 
 const modules = [
   {
@@ -19,34 +20,6 @@ const modules = [
     title: "Realtime Backtest",
     text: "Uji Liquidity Sweep + MSS secara deterministik.",
     icon: BarChart3,
-  },
-];
-
-const workflowSteps = [
-  {
-    src: "/dashboard/references/workflow-01-market-feed.svg",
-    title: "01 · Market Feed",
-    alt: "Diagram langkah 1: chart candle XAU/USD naik dengan panel spot gold, candle XAUT_USDT, dan sumber feed gold-api + Binance.",
-  },
-  {
-    src: "/dashboard/references/workflow-02-backtest.svg",
-    title: "02 · Backtest",
-    alt: "Diagram langkah 2: replay chart backtest dengan label SWEEP pada spike bawah, MSS saat struktur berubah, penanda BUY, serta garis SL dan TP.",
-  },
-  {
-    src: "/dashboard/references/workflow-03-review-risk.svg",
-    title: "03 · Tinjau Hasil & Risiko",
-    alt: "Diagram langkah 3: equity curve hasil backtest dengan kartu metrik equity, win rate, drawdown, total trades, dan tombol simpan run ke vault.",
-  },
-  {
-    src: "/dashboard/references/workflow-04-risk-gate.svg",
-    title: "04 · Risk Gate Server",
-    alt: "Diagram langkah 4: checklist syarat server — live enabled, API key MEXC Read+Trade tanpa withdraw, encryption key, automation secret — dengan perisai gembok.",
-  },
-  {
-    src: "/dashboard/references/workflow-05-auto-trade.svg",
-    title: "05 · Auto-Trade MEXC",
-    alt: "Diagram langkah 5: alur scheduler, strategi, risk gate, lalu order MEXC XAUT_USDT dengan SL/TP, monitoring posisi, dan tombol STOP.",
   },
 ];
 
@@ -190,30 +163,28 @@ export default function Home() {
           className="mt-3"
         >
           <div className="grid gap-px bg-[var(--hair)] sm:grid-cols-2 xl:grid-cols-3">
-            {workflowSteps.map(({ src, title, alt }) => (
-              <a
-                key={src}
-                href={src}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={`Buka gambar: ${title}`}
+            {WORKFLOW_STEPS.map(step => (
+              <Link
+                key={step.slug}
+                href={workflowHref(step)}
+                aria-label={`Lihat penjelasan langkah ${step.step}: ${step.title}`}
                 className="group min-w-0 bg-[var(--panel)] p-3 transition-colors hover:bg-[var(--amber-soft)] focus-visible:bg-[var(--amber-soft)]"
               >
                 <img
-                  src={src}
-                  alt={alt}
+                  src={step.src}
+                  alt={step.alt}
                   width="1280"
                   height="720"
                   loading="lazy"
                   className="aspect-video w-full border border-[var(--hair)] bg-[var(--panel-3)] object-contain"
                 />
                 <span className="mt-2 block text-xs font-bold text-[var(--foreground)]">
-                  {title}
+                  0{step.step} · {step.title}
                 </span>
                 <span className="mt-1 block text-[10px] text-[var(--muted-foreground)]">
-                  Buka gambar ukuran penuh
+                  Lihat penjelasan langkah ini
                 </span>
-              </a>
+              </Link>
             ))}
           </div>
         </Panel>
