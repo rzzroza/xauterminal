@@ -22,31 +22,31 @@ const modules = [
   },
 ];
 
-const references = [
+const workflowSteps = [
   {
-    src: "/dashboard/references/reference-01.png",
-    title: "Arah visual XAU//TERM",
-    alt: "Sampul pixel-art rencana pembaruan web dengan tim di depan komputer.",
+    src: "/dashboard/references/workflow-01-market-feed.svg",
+    title: "01 · Market Feed",
+    alt: "Diagram langkah 1: chart candle XAU/USD naik dengan panel spot gold, candle XAUT_USDT, dan sumber feed gold-api + Binance.",
   },
   {
-    src: "/dashboard/references/reference-02.png",
-    title: "Sekilas rencana",
-    alt: "Slide rencana berisi repositori Git, pilar teknis, dan fase rilis.",
+    src: "/dashboard/references/workflow-02-backtest.svg",
+    title: "02 · Backtest",
+    alt: "Diagram langkah 2: replay chart backtest dengan label SWEEP pada spike bawah, MSS saat struktur berubah, penanda BUY, serta garis SL dan TP.",
   },
   {
-    src: "/dashboard/references/reference-03.png",
-    title: "Pilar teknis",
-    alt: "Slide yang merangkum repo Git, terminal, dan database.",
+    src: "/dashboard/references/workflow-03-review-risk.svg",
+    title: "03 · Tinjau Hasil & Risiko",
+    alt: "Diagram langkah 3: equity curve hasil backtest dengan kartu metrik equity, win rate, drawdown, total trades, dan tombol simpan run ke vault.",
   },
   {
-    src: "/dashboard/references/reference-04.png",
-    title: "Fase pengerjaan",
-    alt: "Timeline empat fase pengerjaan dari setup repo hingga migrasi database.",
+    src: "/dashboard/references/workflow-04-risk-gate.svg",
+    title: "04 · Risk Gate Server",
+    alt: "Diagram langkah 4: checklist syarat server — live enabled, API key MEXC Read+Trade tanpa withdraw, encryption key, automation secret — dengan perisai gembok.",
   },
   {
-    src: "/dashboard/references/reference-05.png",
-    title: "Komponen tampilan",
-    alt: "Empat contoh komponen dashboard, navigasi, terminal, dan tabel data.",
+    src: "/dashboard/references/workflow-05-auto-trade.svg",
+    title: "05 · Auto-Trade MEXC",
+    alt: "Diagram langkah 5: alur scheduler, strategi, risk gate, lalu order MEXC XAUT_USDT dengan SL/TP, monitoring posisi, dan tombol STOP.",
   },
 ];
 
@@ -69,8 +69,8 @@ export default function Home() {
               Trading workspace
             </h1>
             <p className="mt-2 max-w-xl text-sm text-[var(--muted-foreground)]">
-              Pantau feed market dan uji strategi dari HP. Live trading tetap
-              dikunci server sampai kontrol admin yang aman tersedia.
+              Pantau feed market dan uji strategi dari HP. Live trading hanya
+              berjalan lewat risk gate server.
             </p>
           </div>
         </div>
@@ -162,7 +162,7 @@ export default function Home() {
               "1 · Buka market data",
               "2 · Uji strategi di Backtest",
               "3 · Tinjau hasil dan risiko",
-              "4 · Live tetap dikunci server",
+              "4 · Lewati risk gate server",
             ].map(step => (
               <div
                 key={step}
@@ -179,18 +179,18 @@ export default function Home() {
               className="mt-0.5 shrink-0 text-[var(--amber)]"
             />
             <span>
-              Live tetap diblokir server sampai konfigurasi server yang aman.
+              Live hanya aktif bila semua syarat risk gate server terpenuhi.
             </span>
           </div>
         </Panel>
 
         <Panel
-          title="REFERENSI VISUAL"
-          meta="arsip deck pembaruan"
+          title="ALUR KERJA TRADING"
+          meta="5 tahap, feed sampai live"
           className="mt-3"
         >
           <div className="grid gap-px bg-[var(--hair)] sm:grid-cols-2 xl:grid-cols-3">
-            {references.map(({ src, title, alt }) => (
+            {workflowSteps.map(({ src, title, alt }) => (
               <a
                 key={src}
                 href={src}
