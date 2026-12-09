@@ -241,7 +241,7 @@ export default function DirectTrading() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <StatusPill tone={connected ? "live" : "dead"}>
-            {connected ? "exchange connected" : "belum terhubung"}
+            {connected ? "exchange terhubung" : "belum terhubung"}
           </StatusPill>
           <StatusPill tone={liveEnabled ? "warn" : "dead"}>
             {liveEnabled ? "live diizinkan server" : "live diblokir server"}

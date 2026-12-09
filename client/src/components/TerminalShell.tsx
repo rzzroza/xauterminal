@@ -54,7 +54,7 @@ function ThemeToggle() {
 
 const NAV = [
   { href: "/", label: "Overview" },
-  { href: "/direct", label: "Auto-trade" },
+  { href: "/live", label: "Auto-trade" },
   { href: "/backtest", label: "Backtest" },
 ];
 
@@ -168,10 +168,10 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
                 {!quote
                   ? "Feed mati"
                   : stale
-                    ? `Feed stale ${Math.round((now - quote.updatedAt) / 1000)} yang lalu`
+                    ? `Feed usang ${Math.round((now - quote.updatedAt) / 1000)} yang lalu`
                     : quote.source === "live"
-                      ? "Feed live"
-                      : "Feed degraded"}
+                      ? "Feed aktif"
+                      : "Feed tidak stabil"}
               </StatusPill>
               <span className="num text-[10px] text-[var(--muted-foreground)]">
                 {quote ? `spread ${quote.spread.toFixed(2)}` : "spread -"}

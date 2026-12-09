@@ -3016,8 +3016,17 @@ async function send(method, path, query = {}, body, credentials) {
       signal: controller.signal
     });
     if (!response.ok) {
+      let detail = "";
+      try {
+        const parsedError = envelope.safeParse(await response.json());
+        if (parsedError.success) {
+          detail = ` kode=${parsedError.data.code} (${parsedError.data.message ?? "unknown"})`;
+        }
+      } catch {
+        detail = await response.text().catch(() => "");
+      }
       throw new MEXCError(
-        `MEXC menolak request (HTTP ${response.status}).`,
+        `MEXC menolak request (HTTP ${response.status}).${detail}`,
         `MEXC_HTTP_${response.status}`
       );
     }
@@ -4836,8 +4845,16 @@ async function createApiApp() {
 // server/_core/vercelHandler.ts
 var appPromise;
 async function handler(req, res) {
-  appPromise ??= createApiApp();
-  const app = await appPromise;
+  if (!appPromise) {
+    appPromise = createApiApp();
+  }
+  let app;
+  try {
+    app = await appPromise;
+  } catch (error) {
+    appPromise = void 0;
+    throw error;
+  }
   return app(req, res);
 }
 export {

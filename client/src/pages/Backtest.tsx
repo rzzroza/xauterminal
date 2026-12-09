@@ -339,8 +339,10 @@ export default function Backtest() {
   }, [view, windowStart]);
 
   const save = () => {
-    if (!result || !view) return;
+    if (!result) return;
     setSaving(true);
+    // Always persist the completed run, independent of playback cursor; a user
+    // pressing “Simpan ke vault” mid-replay must not save a truncated backtest.
     saveRun.mutate(
       {
         clientId,
@@ -351,11 +353,11 @@ export default function Backtest() {
         timeframe: result.config.interval,
         bars: result.bars.length,
         params: JSON.stringify(result.config.params),
-        metrics: JSON.stringify(view.metrics),
-        trades: JSON.stringify(view.trades),
-        equity: JSON.stringify(view.eq.filter((_, i) => i % 8 === 0)),
-        netProfit: Math.round(view.metrics.netProfit),
-        winRate: Math.round(view.metrics.winRate),
+        metrics: JSON.stringify(result.metrics),
+        trades: JSON.stringify(result.trades),
+        equity: JSON.stringify(result.equity.filter((_, i) => i % 8 === 0)),
+        netProfit: Math.round(result.metrics.netProfit),
+        winRate: Math.round(result.metrics.winRate),
       },
       { onSettled: () => setSaving(false) }
     );
@@ -1041,24 +1043,43 @@ export default function Backtest() {
     equity: string;
     metrics: string;
   }>;
-  // Build CSV content
-  const header = "ID,Strategy,Timeframe,Bars,Net Profit,Win Rate,Profit Factor,Max DD,Sharpe,Trades,Created At\n";
+  const toNum = (v: unknown, fallback = 0): number => {
+    const n = typeof v === "number" ? v : Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  // Quote CSV fields containing commas, quotes, or newlines so one unusual
+  // string in a run cannot break column alignment.
+  const csvEscape = (value: string) =>
+    /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+  const header =
+    "ID,Strategy,Timeframe,Bars,Net Profit,Win Rate,Profit Factor,Max DD,Sharpe,Trades,Created At\n";
   const rows = runs.map(r => {
-    const equity = JSON.parse(r.equity || "[]");
-    const metrics = JSON.parse(r.metrics || "{}");
-    const created = new Date(r.createdAt).toISOString().split("T")[0];
-    const dd = metrics.maxDrawdownPct != null ? Math.max((metrics.maxDrawdownPct ?? 0), 0) : 0;
+    let metrics: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(r.metrics || "{}");
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        metrics = parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Corrupted metric payload in one saved run must not break the whole
+      // CSV export; emit a row with safe defaults instead of throwing.
+    }
+    const createdDate = new Date(r.createdAt);
+    const created = Number.isNaN(createdDate.getTime())
+      ? ""
+      : createdDate.toISOString().split("T")[0];
+    const maxDrawdownPct = Math.max(0, toNum(metrics.maxDrawdownPct));
     return [
       String(r.id),
-      r.strategyLabel,
-      r.timeframe,
-      String(r.bars),
-      String(metrics.netProfit || 0),
-      String(metrics.winRate ?? 0),
-      String(metrics.profitFactor ?? 0),
-      String(dd.toFixed(1)),
-      String(metrics.sharpe ?? 0),
-      String(metrics.trades ?? 0),
+      csvEscape(String(r.strategyLabel ?? "")),
+      csvEscape(String(r.timeframe ?? "")),
+      String(r.bars ?? 0),
+      String(toNum(metrics.netProfit)),
+      String(toNum(metrics.winRate)),
+      String(toNum(metrics.profitFactor)),
+      String(maxDrawdownPct.toFixed(1)),
+      String(toNum(metrics.sharpe)),
+      String(toNum(metrics.trades)),
       created,
     ].join(",");
   });
