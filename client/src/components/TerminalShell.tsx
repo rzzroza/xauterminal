@@ -10,6 +10,7 @@ import {
 } from "@/lib/format";
 import { StatusPill } from "./ui-kit";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { useTheme } from "@/contexts/ThemeContext";
 
 function Wordmark() {
   return (
@@ -23,6 +24,34 @@ function Wordmark() {
         XAU<span className="text-[var(--amber)]">//</span>TERM
       </span>
     </Link>
+  );
+}
+
+function ThemeToggle() {
+  const { theme, toggleTheme } = useTheme();
+  return (
+    <button
+      type="button"
+      className="h-8 w-8 p-0 rounded-full flex items-center justify-center transition-colors hover:bg-[var(--panel-2)]"
+      onClick={toggleTheme}
+      aria-label="Toggle theme"
+      title="Toggle theme"
+    >
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        className="h-4 w-4"
+        viewBox="0 0 24 24"
+        fill="currentColor"
+        stroke="none"
+      >
+        <path
+          d="M20 21l-4-4a5 5 0 0 0-7.07-7.07L12 14.93l-4.55-4.55a5 5 0 0 0-7.07 7.07l4.29 4.29-4.29 4.29a5 5 0 1 0 7.07 7.07l4.55-4.55L20 21zM5 17h14v2H5v-2zm3-5h6v2H8v-2zm3-5h2v2h-2v-2z"
+        />
+      </svg>
+      {theme === "dark" ? (
+        <span className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-[var(--amber)]" />
+      ) : null}
+    </button>
   );
 }
 
@@ -80,13 +109,18 @@ function TickerTape({
 
 export default function TerminalShell({ children }: { children: ReactNode }) {
   const [location] = useLocation();
-  const { user, isAuthenticated, loading, logout } = useAuth();
+  const { user, isAuthenticated, loading, logout, refresh } = useAuth();
   const { quote } = useQuote();
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
+  }, []);
+
+  // Force auth state sync on mount to avoid stale state after window refresh
+  useEffect(() => {
+    void refresh?.();
   }, []);
 
   const stale = quote ? now - quote.updatedAt > 15_000 : false;
@@ -105,6 +139,7 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
               XAU/USD · emas spot · kontrak 100 oz
             </span>
           </div>
+          <ThemeToggle />
 
           <div className="flex min-w-0 items-end gap-2 sm:gap-3">
             <div>

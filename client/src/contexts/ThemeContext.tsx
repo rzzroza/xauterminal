@@ -19,12 +19,15 @@ interface ThemeProviderProps {
 export function ThemeProvider({
   children,
   defaultTheme = "light",
-  switchable = false,
+  switchable = true,
 }: ThemeProviderProps) {
   const [theme, setTheme] = useState<Theme>(() => {
-    if (switchable) {
-      const stored = localStorage.getItem("theme");
-      return (stored as Theme) || defaultTheme;
+    const stored = localStorage.getItem("theme");
+    if (stored) return (stored as Theme);
+    // Auto-detect prefers-color-scheme at runtime
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!reducedMotion && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+      return "dark";
     }
     return defaultTheme;
   });
@@ -36,7 +39,6 @@ export function ThemeProvider({
     } else {
       root.classList.remove("dark");
     }
-
     if (switchable) {
       localStorage.setItem("theme", theme);
     }

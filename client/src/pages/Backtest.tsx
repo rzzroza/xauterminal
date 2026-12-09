@@ -1012,8 +1012,59 @@ export default function Backtest() {
               );
             })}
           </Panel>
+          <div className="mt-4 flex justify-end">
+            <button
+              type="button"
+              onClick={exportCsv}
+              className="btn-amber min-h-11 px-4"
+              disabled={saving || !runsQuery.data?.length}
+            >
+              Ekspor CSV
+            </button>
+          </div>
         </div>
       </div>
     </TerminalShell>
   );
+  function exportCsv() {
+  if (!runsQuery.data?.length) return;
+  const runs = runsQuery.data as Array<{
+    id: number;
+    strategyLabel: string;
+    timeframe: string;
+    bars: number;
+    createdAt: number;
+    equity: string;
+    metrics: string;
+  }>;
+  // Build CSV content
+  const header = "ID,Strategy,Timeframe,Bars,Net Profit,Win Rate,Profit Factor,Max DD,Sharpe,Trades,Created At\n";
+  const rows = runs.map(r => {
+    const equity = JSON.parse(r.equity || "[]");
+    const metrics = JSON.parse(r.metrics || "{}");
+    const created = new Date(r.createdAt).toISOString().split("T")[0];
+    const dd = metrics.maxDrawdownPct != null ? Math.max((metrics.maxDrawdownPct ?? 0), 0) : 0;
+    return [
+      String(r.id),
+      r.strategyLabel,
+      r.timeframe,
+      String(r.bars),
+      String(metrics.netProfit || 0),
+      String(metrics.winRate ?? 0),
+      String(metrics.profitFactor ?? 0),
+      String(dd.toFixed(1)),
+      String(metrics.sharpe ?? 0),
+      String(metrics.trades ?? 0),
+      created,
+    ].join(",");
+  });
+  const csvContent = header + rows.join("\n");
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "backtest_runs.csv";
+  a.click();
+  URL.revokeObjectURL(url);
+}
 }

@@ -15,10 +15,13 @@ const trpcClient = trpc.createClient({
       transformer: superjson,
       headers: () => ({}),
       fetch(input, init) {
-        return globalThis.fetch(input, {
+        const response = globalThis.fetch(input, {
           ...(init ?? {}),
           credentials: "include",
         });
+        // Sonner toast akan dipicu oleh React Query jika error;
+        // kita hanya return response untuk link httpBatchLink diproses lebih lanjut.
+        return response;
       },
     }),
   ],
