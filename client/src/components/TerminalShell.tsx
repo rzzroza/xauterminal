@@ -32,14 +32,14 @@ function ThemeToggle() {
   return (
     <button
       type="button"
-      className="h-8 w-8 p-0 rounded-full flex items-center justify-center transition-colors hover:bg-[var(--panel-2)]"
+      className="h-10 w-10 rounded-full flex items-center justify-center bg-[var(--panel)] border-2 border-[var(--hair-strong)] transition-colors hover:bg-[var(--panel-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--amber)]"
       onClick={toggleTheme}
       aria-label="Toggle theme"
-      title="Toggle theme"
+      title="Toggle mode gelap/terang"
     >
       <svg
         xmlns="http://www.w3.org/2000/svg"
-        className="h-4 w-4"
+        className="h-5 w-5"
         viewBox="0 0 24 24"
         fill="currentColor"
         stroke="none"
@@ -48,9 +48,6 @@ function ThemeToggle() {
           d="M20 21l-4-4a5 5 0 0 0-7.07-7.07L12 14.93l-4.55-4.55a5 5 0 0 0-7.07 7.07l4.29 4.29-4.29 4.29a5 5 0 1 0 7.07 7.07l4.55-4.55L20 21zM5 17h14v2H5v-2zm3-5h6v2H8v-2zm3-5h2v2h-2v-2z"
         />
       </svg>
-      {theme === "dark" ? (
-        <span className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-[var(--amber)]" />
-      ) : null}
     </button>
   );
 }
@@ -169,9 +166,9 @@ export default function TerminalShell({ children }: { children: ReactNode }) {
                 }
               >
                 {!quote
-                  ? "Feed down"
+                  ? "Feed mati"
                   : stale
-                    ? `Feed stale ${Math.round((now - quote.updatedAt) / 1000)}s`
+                    ? `Feed stale ${Math.round((now - quote.updatedAt) / 1000)} yang lalu`
                     : quote.source === "live"
                       ? "Feed live"
                       : "Feed degraded"}

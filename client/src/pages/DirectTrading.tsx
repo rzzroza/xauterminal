@@ -289,6 +289,18 @@ export default function DirectTrading() {
         </div>
       )}
 
+      {(!liveEnabled || !connected) && (
+        <div
+          role="alert"
+          className="mb-3 border border-[var(--hair)] bg-[var(--panel)] px-3 py-2 text-[11px] text-[var(--muted-foreground)]"
+        >
+          <p className="mb-1">Hubungkan akun MEXC terlebih dahulu untuk melihat instrumen trading</p>
+          <p className="text-[10px] text-[var(--muted-foreground)]">
+            Setelah terhubung, Anda bisa memilih simbol (XAUT_USDT, PAXG_USDT, BTC_USDT) dan memulai auto-trade.
+          </p>
+        </div>
+      )}
+
       <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_352px]">
         <div className="flex min-w-0 flex-col gap-3">
           <Panel

@@ -108,6 +108,10 @@ function TextField({
 
 export default function Backtest() {
   const clientId = useClientId();
+
+  // Catatan: Candle yang digunakan adalah data historis real dari exchange,
+  // bukan data acak atau sintetik. Setiap simulasi menggunakan data yang
+  // sama-sama sumber, sehingga hasil bisa diulang (deterministik).
   const utils = trpc.useUtils();
   const { user, loading: authLoading } = useAuth();
 
